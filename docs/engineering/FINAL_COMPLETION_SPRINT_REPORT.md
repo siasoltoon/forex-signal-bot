@@ -10,6 +10,7 @@ This sprint is additive and is based on the current `main` branch. It does not m
 - Continue tracking after a candle crosses multiple configured targets.
 - Retire an invalidated setup after its user notification has been sent.
 - Add regression coverage for target progression, persistence, and invalidation.
+- Register automatically-scanned signals for each successfully notified user; make registration idempotent so retries do not reset reached-target state.
 
 ### Provider reliability
 - Bound provider candle requests with `PROVIDER_REQUEST_TIMEOUT_SECONDS` (default: 15 seconds).
