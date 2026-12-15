@@ -250,6 +250,11 @@ async def refresh_tracking(
             f"سیگنال فعلی: <b>{html.escape(new_signal, quote=False)}</b>\n"
             f"قیمت: <b>{close}</b>"
         )
+    if item.status == "INVALIDATED":
+        ACTIVE_TRACKS.pop((item.user_id, item.symbol, item.timeframe), None)
+        _persist_tracks()
+        return item
+
     _persist_tracks()
     return item
 
