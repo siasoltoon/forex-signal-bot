@@ -27,7 +27,7 @@ class JournalEntry:
 
 
 _STORE = JournalStore()
-_ENTRY_FIELDS = {"symbol", "side", "entry", "stop_loss", "take_profit", "notes", "status", "result", "created_at", "exit_price", "pnl", "closed_at"}
+_ENTRY_FIELDS = {"symbol", "side", "entry", "stop_loss", "take_profit", "take_profit_2", "take_profit_3", "notes", "status", "result", "created_at", "exit_price", "pnl", "closed_at"}
 _REQUIRED_ENTRY_FIELDS = {"symbol", "side", "entry", "stop_loss", "take_profit"}
 
 
@@ -47,7 +47,7 @@ def _to_entry(item: dict) -> JournalEntry:
     normalized.setdefault("closed_at", "")
     if not isinstance(normalized["symbol"], str) or not isinstance(normalized["side"], str):
         raise JournalStoreError("invalid journal entry structure")
-    if any(value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value))) for value in (normalized["entry"], normalized["stop_loss"], normalized["take_profit"], normalized["exit_price"], normalized["pnl"])):
+    if any(value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value))) for value in (normalized["entry"], normalized["stop_loss"], normalized["take_profit"], normalized["take_profit_2"], normalized["take_profit_3"], normalized["exit_price"], normalized["pnl"])):
         raise JournalStoreError("invalid journal entry structure")
     if not isinstance(normalized["notes"], str) or not isinstance(normalized["status"], str):
         raise JournalStoreError("invalid journal entry structure")
@@ -82,7 +82,7 @@ def journal_entry_token(user_id: int, entry: JournalEntry | dict[str, Any]) -> s
     """Return a short stable identity token for a Telegram close action."""
     values = asdict(entry) if isinstance(entry, JournalEntry) else entry
     identity = "|".join(str(values.get(key, "")) for key in (
-        "symbol", "side", "entry", "stop_loss", "take_profit", "created_at"
+        "symbol", "side", "entry", "stop_loss", "take_profit", "take_profit_2", "take_profit_3", "created_at"
     ))
     return hashlib.sha256(f"{user_id}|{identity}".encode("utf-8")).hexdigest()[:10]
 
@@ -110,8 +110,12 @@ def close_entry(
         if str(item.get("status", "OPEN")).upper() != "OPEN":
             raise ValueError("journal entry is already closed")
         resolved_exit = exit_price
-        if resolved_exit is None and normalized_result.startswith("TP"):
-            resolved_exit = item.get("take_profit")
+        if resolved_exit is None and normalized_result in {"TP", "TP1"}:
+            resolved_exit = item.get("take_profit_1", item.get("take_profit"))
+        elif resolved_exit is None and normalized_result == "TP2":
+            resolved_exit = item.get("take_profit_2")
+        elif resolved_exit is None and normalized_result == "TP3":
+            resolved_exit = item.get("take_profit_3")
         elif resolved_exit is None and normalized_result == "SL":
             resolved_exit = item.get("stop_loss")
         entry = item.get("entry")
@@ -165,18 +169,21 @@ def format_journal(user_id: int, limit: int = 10, language: str = "fa") -> str:
         side = html.escape(entry.side, quote=False)
         result = html.escape(str(entry.result or entry.status), quote=False)
         pnl = "—" if entry.pnl is None else f"{entry.pnl:+.5f}"
+        targets = (
+            f"TP1 {entry.take_profit if entry.take_profit is not None else '—'} | "
+            f"TP2 {entry.take_profit_2 if entry.take_profit_2 is not None else '—'} | "
+            f"TP3 {entry.take_profit_3 if entry.take_profit_3 is not None else '—'}"
+        )
         if language == "en":
             lines.append(
                 f"{number}. <b>{symbol}</b> {side} | Entry {entry.entry if entry.entry is not None else '—'} | "
-                f"SL {entry.stop_loss if entry.stop_loss is not None else '—'} | "
-                f"TP {entry.take_profit if entry.take_profit is not None else '—'} | {result} | P/L {pnl}"
+                f"SL {entry.stop_loss if entry.stop_loss is not None else '—'} | {targets} | {result} | P/L {pnl}"
             )
         else:
             lines.append(
                 f"{number}. <b>{symbol}</b> {side} | "
                 f"ورود {entry.entry if entry.entry is not None else '—'} | "
-                f"SL {entry.stop_loss if entry.stop_loss is not None else '—'} | "
-                f"TP {entry.take_profit if entry.take_profit is not None else '—'} | {result} | P/L {pnl}"
+                f"SL {entry.stop_loss if entry.stop_loss is not None else '—'} | {targets} | {result} | P/L {pnl}"
             )
     return "\n".join(lines)
 
