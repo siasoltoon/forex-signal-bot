@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 import math
 import os
+import logging
 from threading import Lock
 
 from analysis.atr_engine import ATREngine
@@ -21,6 +22,7 @@ from services.market_data.currency_conversion import CurrencyConversionService
 from services.market_data.service import MarketDataService
 
 
+logger = logging.getLogger(__name__)
 _MACRO_RISK_LOCK = Lock()
 
 
