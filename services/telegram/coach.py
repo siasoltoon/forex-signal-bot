@@ -31,20 +31,20 @@ def explain_report(report: AnalysisReport, journal_entries: list[dict] | None = 
     lines = [
         "🧠 <b>مربی تحلیل — توضیح تصمیم</b>",
         "",
-        f"بازار: <b>{report.symbol}</b>",
-        f"تایم‌فریم: <b>{report.timeframe}</b>",
-        f"تصمیم: <b>{str(report.signal).upper()}</b>",
+        f"بازار: <b>{html.escape(str(report.symbol), quote=False)}</b>",
+        f"تایم‌فریم: <b>{html.escape(str(report.timeframe), quote=False)}</b>",
+        f"تصمیم: <b>{html.escape(str(report.signal).upper(), quote=False)}</b>",
         f"اطمینان: <b>{confidence:.1f}%</b>",
-        f"کیفیت معامله: <b>{report.trade_grade}</b> ({report.trade_quality}/100)",
+        f"کیفیت معامله: <b>{html.escape(str(report.trade_grade), quote=False)}</b> ({report.trade_quality}/100)",
         "",
         f"💡 <b>اقدام پیشنهادی:</b> {action}",
     ]
     if report.reasons:
         lines.extend(["", "📌 <b>چرا؟</b>"])
-        lines.extend(f"• {reason}" for reason in report.reasons[:6])
+        lines.extend(f"• {html.escape(str(reason), quote=False)}" for reason in report.reasons[:6])
     if report.warnings:
         lines.extend(["", "⚠️ <b>چیزهایی که باید مراقبشان باشید:</b>"])
-        lines.extend(f"• {warning}" for warning in report.warnings[:5])
+        lines.extend(f"• {html.escape(str(warning), quote=False)}" for warning in report.warnings[:5])
     if journal_entries is not None:
         closed = [
             entry for entry in journal_entries
