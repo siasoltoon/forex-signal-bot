@@ -209,7 +209,7 @@ async def menu_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             await query.edit_message_text(_scanner_failure_text(language, error), reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(language, "retry"), callback_data="scanner")], [InlineKeyboardButton(t(language, "back"), callback_data="home")]]))
         return
     if data == "coach":
-        if not state: return
+        if not state or not user: return
         await query.edit_message_text("⏳ Building AI coach explanation..." if language == "en" else "⏳ در حال ساخت توضیح مربی...")
         try:
             report = await _run_signal_report(state, get_market_data_service(context.application)); await query.edit_message_text(
