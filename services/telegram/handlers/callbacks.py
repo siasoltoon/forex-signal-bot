@@ -5,7 +5,7 @@ from telegram.ext import ContextTypes
 from ..state import update_menu, get_user_state
 from ..scanner import scan_market, format_scan, get_scanner_provider_manager
 from ..journal import format_journal, add_entry, close_entry, list_entries, journal_stats, export_entries, JournalEntry
-from ..coach import explain_report
+from ..coach import explain_report_async
 from ..tracker import list_tracking, stop_tracking
 from ..i18n import t
 from analysis.market_aware_engine import MarketAwareAnalysisEngine
@@ -212,7 +212,18 @@ async def menu_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         if not state: return
         await query.edit_message_text("⏳ Building AI coach explanation..." if language == "en" else "⏳ در حال ساخت توضیح مربی...")
         try:
-            report = await _run_signal_report(state, get_market_data_service(context.application)); await query.edit_message_text(explain_report(report, journal_entries=export_entries(user.id)), parse_mode="HTML", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(language, "retry"), callback_data="coach")], [InlineKeyboardButton(t(language, "back"), callback_data="home")]]))
+            report = await _run_signal_report(state, get_market_data_service(context.application)); await query.edit_message_text(
+                await explain_report_async(
+                    report,
+                    journal_entries=export_entries(user.id),
+                    language=language,
+                ),
+                parse_mode="HTML",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton(t(language, "retry"), callback_data="coach")],
+                    [InlineKeyboardButton(t(language, "back"), callback_data="home")],
+                ]),
+            )
         except Exception:
             await query.edit_message_text("❌ Analysis Coach could not obtain valid analysis." if language == "en" else "❌ مربی نتوانست تحلیل معتبر دریافت کند.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(language, "back"), callback_data="home")]]))
         return
