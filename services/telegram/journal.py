@@ -154,7 +154,11 @@ def journal_stats(user_id: int) -> dict[str, int | float]:
 def format_journal(user_id: int, limit: int = 10, language: str = "fa") -> str:
     entries = list_entries(user_id, limit)
     if not entries:
-        return "📒 <b>ژورنال معاملات</b>\n\nهنوز معامله‌ای ثبت نشده است."
+        return (
+            "📒 <b>Trading Journal</b>\n\nNo trades have been recorded yet."
+            if language == "en"
+            else "📒 <b>ژورنال معاملات</b>\n\nهنوز معامله‌ای ثبت نشده است."
+        )
     lines = ["📒 <b>Trading Journal</b>" if language == "en" else "📒 <b>ژورنال معاملات</b>", ""]
     for number, entry in enumerate(entries, 1):
         symbol = html.escape(entry.symbol, quote=False)
