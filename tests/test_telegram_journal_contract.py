@@ -214,3 +214,45 @@ def test_close_entry_rejects_stale_display_token(tmp_path, monkeypatch) -> None:
 
     assert journal_module.list_entries(23)[0].symbol == "GBPUSD"
     assert journal_module.list_entries(23)[0].status == "OPEN"
+
+
+def test_journal_tracks_and_closes_second_and_third_targets(tmp_path, monkeypatch):
+    monkeypatch.setattr(journal_module, "_STORE", JournalStore(str(tmp_path / "journal.json")))
+    journal_module.add_entry(24, JournalEntry(
+        symbol="EURUSD",
+        side="BUY",
+        entry=1.1000,
+        stop_loss=1.0950,
+        take_profit=1.1050,
+        take_profit_2=1.1100,
+        take_profit_3=1.1150,
+    ))
+
+    closed = journal_module.close_entry(24, 0, "TP3")
+
+    assert closed.exit_price == 1.1150
+    assert closed.pnl == pytest.approx(0.0150)
+    assert "TP2 1.11" in journal_module.format_journal(24, language="en")
+    assert "TP3 1.115" in journal_module.format_journal(24, language="en")
+
+
+def test_legacy_journal_records_default_missing_secondary_targets(tmp_path, monkeypatch):
+    store = JournalStore(str(tmp_path / "journal.json"))
+    monkeypatch.setattr(journal_module, "_STORE", store)
+    store.save_all({
+        "25": [{
+            "symbol": "EURUSD",
+            "side": "BUY",
+            "entry": 1.1,
+            "stop_loss": 1.09,
+            "take_profit": 1.12,
+            "notes": "",
+            "status": "OPEN",
+            "result": None,
+            "created_at": "",
+        }]
+    })
+
+    restored = journal_module.list_entries(25)[0]
+    assert restored.take_profit_2 is None
+    assert restored.take_profit_3 is None
