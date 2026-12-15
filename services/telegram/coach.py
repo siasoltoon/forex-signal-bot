@@ -132,12 +132,12 @@ async def explain_report_async(
             raise RuntimeError("AI provider returned an empty coaching explanation.")
         summary = summary[:1800]
         title = "🤖 <b>توضیح هوشمند</b>" if language == "fa" else "🤖 <b>AI interpretation</b>"
-        result = deterministic + "\\n\\n" + title + "\\n" + html.escape(summary, quote=False)
+        result = deterministic + "\n\n" + title + "\n" + html.escape(summary, quote=False)
         warnings = getattr(response, "warnings", []) or []
         if warnings:
             warning_title = "هشدار AI" if language == "fa" else "AI warnings"
-            result += "\\n\\n⚠️ <b>" + warning_title + "</b>\\n"
-            result += "\\n".join("• " + html.escape(str(item), quote=False) for item in warnings[:3])
+            result += "\n\n⚠️ <b>" + warning_title + "</b>\n"
+            result += "\n".join("• " + html.escape(str(item), quote=False) for item in warnings[:3])
         return result
     except Exception:
         logger.exception("Optional AI coaching failed; deterministic analysis coach will be used.")
@@ -146,7 +146,7 @@ async def explain_report_async(
             if language == "fa"
             else "⚠️ AI coaching is unavailable; deterministic analysis feedback is shown."
         )
-        return deterministic + "\\n\\n" + fallback
+        return deterministic + "\n\n" + fallback
 
 
 __all__ = ["explain_report", "explain_report_async"]
