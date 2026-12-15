@@ -436,3 +436,17 @@ def test_macro_provider_failure_remains_fail_closed_when_cached():
 
     assert context["risk_level"] == "ELEVATED"
     assert warnings and "held at WAIT" in warnings[0]
+
+
+def test_macro_engine_unexpected_error_fails_closed_without_raw_exception():
+    from analysis.market_aware_engine import _collect_macro_risk
+
+    class BrokenMacroRiskEngine:
+        def collect_and_assess(self, **kwargs):
+            raise RuntimeError("private endpoint token=secret")
+
+    context, warnings = _collect_macro_risk(BrokenMacroRiskEngine())
+
+    assert context["risk_level"] == "ELEVATED"
+    assert warnings and "held at WAIT" in warnings[0]
+    assert "secret" not in warnings[0]
