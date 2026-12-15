@@ -24,26 +24,54 @@ _SIGNAL_ACTIONS = {
 }
 
 
-def explain_report(report: AnalysisReport, journal_entries: list[dict] | None = None) -> str:
-    """Explain the current report and derive cautious feedback from recorded journal outcomes."""
-    confidence = max(0.0, min(1.0, float(report.confidence))) * 100
-    action = _SIGNAL_ACTIONS.get(str(report.signal).upper(), "فعلاً از ورود عجولانه خودداری کنید.")
+def explain_report(
+    report: AnalysisReport,
+    journal_entries: list[dict] | None = None,
+    language: str = "fa",
+) -> str:
+    """Deterministic coaching based on the analysis report and recorded journal outcomes."""
+    english = language == "en"
+    signal = str(report.signal).upper()
+    actions_fa = {
+        "STRONG_BUY": "ستاپ خرید قدرتمند است؛ فقط با تأیید قیمت و رعایت حد ضرر اقدام کنید.",
+        "BUY": "شرایط خرید مناسب است؛ ورود را به تأیید قیمت و نسبت ریسک/بازده وابسته کنید.",
+        "WAIT": "تا هم‌جهتی بهتر تایم‌فریم‌ها و تأیید قیمت صبر کنید.",
+        "NO_TRADE": "فعلاً معامله نکنید؛ کیفیت ستاپ یا محدودیت ریسک اجازه ورود مطمئن نمی‌دهد.",
+        "SELL": "شرایط فروش مناسب است؛ ورود را به تأیید قیمت و نسبت ریسک/بازده وابسته کنید.",
+        "STRONG_SELL": "ستاپ فروش قدرتمند است؛ فقط با تأیید قیمت و رعایت حد ضرر اقدام کنید.",
+    }
+    actions_en = {
+        "STRONG_BUY": "Strong buy setup; require price confirmation and respect the stop loss.",
+        "BUY": "Buy conditions are favorable; require price confirmation and acceptable risk/reward.",
+        "WAIT": "Wait for stronger timeframe alignment and price confirmation.",
+        "NO_TRADE": "Do not trade now; setup quality or risk limits do not support a reliable entry.",
+        "SELL": "Sell conditions are favorable; require price confirmation and acceptable risk/reward.",
+        "STRONG_SELL": "Strong sell setup; require price confirmation and respect the stop loss.",
+    }
+    action = (actions_en if english else actions_fa).get(
+        signal,
+        "Review the setup before entering." if english else "پیش از ورود، ستاپ را دوباره بررسی کنید.",
+    )
     lines = [
-        "🧠 <b>مربی تحلیل — توضیح تصمیم</b>",
+        "📘 <b>Analysis Coach</b>" if english else "📘 <b>مربی تحلیل</b>",
         "",
-        f"بازار: <b>{html.escape(str(report.symbol), quote=False)}</b>",
-        f"تایم‌فریم: <b>{html.escape(str(report.timeframe), quote=False)}</b>",
-        f"تصمیم: <b>{html.escape(str(report.signal).upper(), quote=False)}</b>",
-        f"اطمینان: <b>{confidence:.1f}%</b>",
-        f"کیفیت معامله: <b>{html.escape(str(report.trade_grade), quote=False)}</b> ({report.trade_quality}/100)",
+        f"{'Market' if english else 'بازار'}: <b>{html.escape(str(report.symbol), quote=False)}</b>",
+        f"{'Timeframe' if english else 'تایم‌فریم'}: <b>{html.escape(str(report.timeframe), quote=False)}</b>",
+        f"{'Decision' if english else 'تصمیم'}: <b>{html.escape(signal, quote=False)}</b>",
+        f"{'Confidence' if english else 'اطمینان'}: <b>{report.confidence:.0%}</b>",
+        f"{'Trade quality' if english else 'کیفیت معامله'}: <b>{html.escape(str(report.trade_grade), quote=False)}</b> ({report.trade_quality}/100)",
+        f"{'Trend' if english else 'روند'}: <b>{html.escape(str(report.trend), quote=False)}</b>",
+        f"{'Structure' if english else 'ساختار'}: <b>{html.escape(str(report.structure), quote=False)}</b>",
+        f"{'Risk/reward' if english else 'ریسک/بازده'}: <b>{report.risk_reward}</b>",
         "",
-        f"💡 <b>اقدام پیشنهادی:</b> {action}",
+        f"🧭 <b>{'Recommended action' if english else 'اقدام پیشنهادی'}</b>",
+        html.escape(action, quote=False),
     ]
     if report.reasons:
-        lines.extend(["", "📌 <b>چرا؟</b>"])
+        lines.extend(["", f"🧠 <b>{'Key reasons' if english else 'دلایل اصلی'}</b>"])
         lines.extend(f"• {html.escape(str(reason), quote=False)}" for reason in report.reasons[:6])
     if report.warnings:
-        lines.extend(["", "⚠️ <b>چیزهایی که باید مراقبشان باشید:</b>"])
+        lines.extend(["", f"⚠️ <b>{'Cautions' if english else 'موارد احتیاط'}</b>"])
         lines.extend(f"• {html.escape(str(warning), quote=False)}" for warning in report.warnings[:5])
     if journal_entries is not None:
         valid_entries = [entry for entry in journal_entries if isinstance(entry, dict)]
@@ -62,29 +90,55 @@ def explain_report(report: AnalysisReport, journal_entries: list[dict] | None = 
         ]
         wins = sum(1 for value in measured if value > 0)
         losses = sum(1 for value in measured if value < 0)
-        lines.extend(["", "📒 <b>بازخورد ژورنال معاملاتی</b>"])
-        lines.append(f"• معاملات بسته‌شده: {len(closed)} | دارای قیمت خروج: {len(measured)}")
+        lines.extend(["", f"📒 <b>{'Journal feedback' if english else 'بازخورد ژورنال معاملاتی'}</b>"])
+        lines.append(
+            f"• Closed trades: {len(closed)} | With exit price: {len(measured)}"
+            if english else
+            f"• معاملات بسته‌شده: {len(closed)} | دارای قیمت خروج: {len(measured)}"
+        )
         if stopless_open:
-            lines.append(f"• ⚠️ {stopless_open} معامله باز بدون حد ضرر ثبت شده؛ قبل از ادامه، حد ضرر را مشخص کنید.")
+            lines.append(
+                f"• ⚠️ {stopless_open} open trade(s) have no stop loss recorded; define protection before continuing."
+                if english else
+                f"• ⚠️ {stopless_open} معامله باز بدون حد ضرر ثبت شده؛ قبل از ادامه، حد ضرر را مشخص کنید."
+            )
         if stop_loss_closes >= 3:
-            lines.append(f"• {stop_loss_closes} معامله با حد ضرر بسته شده؛ کیفیت نقطه ورود و اندازه ریسک را بازبینی کنید.")
+            lines.append(
+                f"• {stop_loss_closes} trades closed at stop loss; review entry timing and risk sizing."
+                if english else
+                f"• {stop_loss_closes} معامله با حد ضرر بسته شده؛ کیفیت نقطه ورود و اندازه ریسک را بازبینی کنید."
+            )
         if measured:
             win_rate = wins / len(measured) * 100
             realized = sum(measured)
-            lines.append(f"• نرخ برد ثبت‌شده: {win_rate:.1f}% ({wins} برد / {losses} باخت)")
-            lines.append(f"• مجموع حرکت قیمت ثبت‌شده: {realized:+.5f}")
+            lines.append(
+                f"• Recorded win rate: {win_rate:.1f}% ({wins} wins / {losses} losses)"
+                if english else
+                f"• نرخ برد ثبت‌شده: {win_rate:.1f}% ({wins} برد / {losses} باخت)"
+            )
+            lines.append(
+                f"• Aggregate price movement: {realized:+.5f} (price units, not cash P/L)"
+                if english else
+                f"• مجموع حرکت قیمت ثبت‌شده: {realized:+.5f} (واحد قیمت، نه سود/زیان نقدی)"
+            )
             if losses > wins:
-                lines.append("• الگوی قابل توجه: تعداد معاملات زیان‌ده از بردها بیشتر است؛ قبل از ورود بعدی، کیفیت ستاپ و رعایت حد ضرر را بازبینی کنید.")
+                lines.append(
+                    "• Process review: losses exceed wins; review setup quality and stop discipline before the next entry."
+                    if english else
+                    "• الگوی قابل توجه: تعداد معاملات زیان‌ده از بردها بیشتر است؛ قبل از ورود بعدی، کیفیت ستاپ و رعایت حد ضرر را بازبینی کنید."
+                )
             if len(measured) >= 4 and losses / len(measured) >= 0.5:
-                lines.append("• پیشنهاد بهبود: پیش از تغییر استراتژی، معاملات اخیر را بر اساس زمان ورود، تایم‌فریم و رعایت حد ضرر دسته‌بندی کنید.")
-            elif wins and win_rate >= 60:
-                lines.append("• روند ثبت‌شده مثبت است؛ اندازه ریسک را افزایش ندهید و همین انضباط را حفظ کنید.")
+                lines.append(
+                    "• Improvement idea: group recent trades by entry time, timeframe, and stop-loss discipline before changing the strategy."
+                    if english else
+                    "• پیشنهاد بهبود: پیش از تغییر استراتژی، معاملات اخیر را بر اساس زمان ورود، تایم‌فریم و رعایت حد ضرر دسته‌بندی کنید."
+                )
         else:
-            lines.append("• هنوز خروج‌های دارای قیمت کافی برای ارزیابی عملکرد ثبت نشده‌اند؛ ابتدا نتایج معاملات را در ژورنال ثبت کنید.")
-    lines.extend([
-        "",
-        "🛡 این مربی سود قطعی وعده نمی‌دهد و در صورت نبود شرایط مناسب، گزینه عدم معامله را حفظ می‌کند.",
-    ])
+            lines.append(
+                "• Not enough measured exits yet; record exit prices to evaluate performance."
+                if english else
+                "• هنوز خروج‌های دارای قیمت کافی برای ارزیابی عملکرد ثبت نشده‌اند؛ ابتدا نتایج معاملات را در ژورنال ثبت کنید."
+            )
     return "\n".join(lines)
 
 
