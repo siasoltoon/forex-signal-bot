@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from ai.context import AIAnalysisContext
@@ -19,6 +20,7 @@ class OpenAIProvider(AIProvider):
         api_key: str,
         model: str,
         temperature: float = 0.2,
+        timeout_seconds: float = 20.0,
     ) -> None:
 
         if not api_key.strip():
@@ -33,7 +35,12 @@ class OpenAIProvider(AIProvider):
 
         self.api_key = api_key.strip()
         self.model = model.strip()
+        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)):
+            raise TypeError("timeout_seconds must be numeric.")
+        if not math.isfinite(float(timeout_seconds)) or timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be finite and greater than zero.")
         self.temperature = temperature
+        self.timeout_seconds = float(timeout_seconds)
 
         self._client: Any | None = None
 
@@ -50,7 +57,8 @@ class OpenAIProvider(AIProvider):
             ) from exc
 
         self._client = OpenAI(
-            api_key=self.api_key
+            api_key=self.api_key,
+            timeout=self.timeout_seconds,
         )
 
         return self._client
