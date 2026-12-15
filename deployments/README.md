@@ -4,8 +4,8 @@ The application has one codebase and three supported hosting targets:
 
 | Target | Start command | Runtime shape | Best use |
 |---|---|---|---|
-| Railway | `python main.py` (or the existing Dockerfile) | Continuous service | Primary always-on runtime |
-| Wispbyte | `python main.py` (Dockerfile available) | Continuous Python/Docker service | Alternative always-on runtime |
+| Railway | `python main.py` (existing Dockerfile supported) | Continuous service | Primary always-on runtime |
+| Wispbyte | `python main.py` (Python server image) | Continuous Python/Docker service | Alternative always-on runtime |
 | GitHub Actions | `.github/workflows/bounded-runtime.yml` | Manually started, time-bounded session | Temporary runtime, smoke checks, or fallback |
 
 ## Important: run only one Telegram polling instance
