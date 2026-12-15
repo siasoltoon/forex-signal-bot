@@ -46,10 +46,16 @@ def explain_report(report: AnalysisReport, journal_entries: list[dict] | None = 
         lines.extend(["", "⚠️ <b>چیزهایی که باید مراقبشان باشید:</b>"])
         lines.extend(f"• {html.escape(str(warning), quote=False)}" for warning in report.warnings[:5])
     if journal_entries is not None:
+        valid_entries = [entry for entry in journal_entries if isinstance(entry, dict)]
         closed = [
-            entry for entry in journal_entries
-            if isinstance(entry, dict) and str(entry.get("status", "")).upper() == "CLOSED"
+            entry for entry in valid_entries
+            if str(entry.get("status", "")).upper() == "CLOSED"
         ]
+        stopless_open = sum(
+            1 for entry in valid_entries
+            if str(entry.get("status", "OPEN")).upper() == "OPEN" and entry.get("stop_loss") is None
+        )
+        stop_loss_closes = sum(1 for entry in closed if str(entry.get("result", "")).upper() == "SL")
         measured = [
             float(entry["pnl"]) for entry in closed
             if isinstance(entry.get("pnl"), (int, float)) and not isinstance(entry.get("pnl"), bool)
@@ -58,6 +64,10 @@ def explain_report(report: AnalysisReport, journal_entries: list[dict] | None = 
         losses = sum(1 for value in measured if value < 0)
         lines.extend(["", "📒 <b>بازخورد ژورنال معاملاتی</b>"])
         lines.append(f"• معاملات بسته‌شده: {len(closed)} | دارای قیمت خروج: {len(measured)}")
+        if stopless_open:
+            lines.append(f"• ⚠️ {stopless_open} معامله باز بدون حد ضرر ثبت شده؛ قبل از ادامه، حد ضرر را مشخص کنید.")
+        if stop_loss_closes >= 3:
+            lines.append(f"• {stop_loss_closes} معامله با حد ضرر بسته شده؛ کیفیت نقطه ورود و اندازه ریسک را بازبینی کنید.")
         if measured:
             win_rate = wins / len(measured) * 100
             realized = sum(measured)
@@ -65,6 +75,8 @@ def explain_report(report: AnalysisReport, journal_entries: list[dict] | None = 
             lines.append(f"• مجموع حرکت قیمت ثبت‌شده: {realized:+.5f}")
             if losses > wins:
                 lines.append("• الگوی قابل توجه: تعداد معاملات زیان‌ده از بردها بیشتر است؛ قبل از ورود بعدی، کیفیت ستاپ و رعایت حد ضرر را بازبینی کنید.")
+            if len(measured) >= 4 and losses / len(measured) >= 0.5:
+                lines.append("• پیشنهاد بهبود: پیش از تغییر استراتژی، معاملات اخیر را بر اساس زمان ورود، تایم‌فریم و رعایت حد ضرر دسته‌بندی کنید.")
             elif wins and win_rate >= 60:
                 lines.append("• روند ثبت‌شده مثبت است؛ اندازه ریسک را افزایش ندهید و همین انضباط را حفظ کنید.")
         else:
