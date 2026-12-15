@@ -1,0 +1,87 @@
+name: Bounded Telegram Runtime
+
+on:
+  workflow_dispatch:
+    inputs:
+      runtime_minutes:
+        description: "How long to keep the bot online (minutes)"
+        required: true
+        type: choice
+        options:
+          - "15"
+          - "30"
+          - "45"
+        default: "30"
+
+permissions:
+  contents: read
+
+# Prevent two Actions sessions from polling the same Telegram bot concurrently.
+# This does not coordinate with Railway or Wispbyte; stop those services manually.
+concurrency:
+  group: forex-signal-bot-telegram-runtime
+  cancel-in-progress: false
+
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      PYTHONPATH: .
+      ENVIRONMENT: production
+      DEBUG: "false"
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      OANDA_API_KEY: ${{ secrets.OANDA_API_KEY }}
+      FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+      ALPHAVANTAGE_API_KEY: ${{ secrets.ALPHAVANTAGE_API_KEY }}
+      TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
+      NEWSAPI_API_KEY: ${{ secrets.NEWSAPI_API_KEY }}
+      FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+      AI_ENABLED: ${{ vars.AI_ENABLED || 'false' }}
+      AI_API_KEY: ${{ secrets.AI_API_KEY }}
+      AI_MODEL: ${{ vars.AI_MODEL || 'gpt-4.1-mini' }}
+      TELEGRAM_ALLOWED_USER_IDS: ${{ vars.TELEGRAM_ALLOWED_USER_IDS }}
+      TELEGRAM_AUTO_SCAN_CHAT_IDS: ${{ vars.TELEGRAM_AUTO_SCAN_CHAT_IDS }}
+      TELEGRAM_AUTO_SCANNER_ENABLED: ${{ vars.TELEGRAM_AUTO_SCANNER_ENABLED || 'true' }}
+      TELEGRAM_AUTO_SCAN_INTERVAL_SECONDS: ${{ vars.TELEGRAM_AUTO_SCAN_INTERVAL_SECONDS || '60' }}
+      TELEGRAM_AUTO_SCAN_STATE_FILE: ${{ runner.temp }}/telegram_auto_scan_state.json
+      WORKER_QUEUE_DATABASE_PATH: ${{ runner.temp }}/worker_queue.sqlite3
+      PORT: "8080"
+    steps:
+      - name: Validate required secrets
+        shell: bash
+        run: |
+          test -n "$TELEGRAM_BOT_TOKEN" || { echo "::error::TELEGRAM_BOT_TOKEN secret is required"; exit 1; }
+          if [[ -z "$OANDA_API_KEY$FINNHUB_API_KEY$ALPHAVANTAGE_API_KEY$TWELVEDATA_API_KEY" ]]; then
+            echo "::error::Configure at least one market-data provider secret."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-runtime.txt
+
+      - name: Install runtime dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements-runtime.txt
+
+      - name: Run bounded bot session
+        shell: bash
+        env:
+          RUNTIME_MINUTES: ${{ inputs.runtime_minutes }}
+        run: |
+          echo "Starting the bot for up to ${RUNTIME_MINUTES} minutes."
+          set +e
+          timeout --signal=TERM --kill-after=20s "${RUNTIME_MINUTES}m" python main.py
+          status=$?
+          set -e
+          if [[ "$status" -eq 124 || "$status" -eq 143 ]]; then
+            echo "The requested bounded runtime completed."
+            exit 0
+          fi
+          exit "$status"
