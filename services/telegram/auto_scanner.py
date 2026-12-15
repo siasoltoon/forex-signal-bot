@@ -233,16 +233,22 @@ class ContinuousMarketScanner:
                     decision.setup_timeframe,
                     language=language,
                 )
-                message += (
-                    "\n\n🧭 <b>تحلیل چندتایم‌فریمی</b>"
-                    f"\n• هم‌جهتی تایم‌فریم‌های بالاتر: <b>{decision.alignment_score:.1f}/100</b>"
-                    f"\n• تأیید M5: <b>{decision.lower_timeframe_score:.1f}/100</b>"
-                    "\n• W1 → D1 → H4 → H1 → M15 → M5"
-                )
-                if decision.reasons:
-                    message += "\n" + "\n".join(f"• {reason}" for reason in decision.reasons[:4])
                 if language == "en":
-                    message = message.replace("تحلیل چندتایم‌فریمی", "Multi-timeframe analysis")
+                    message += (
+                        "\\n\\n🧭 <b>Multi-timeframe analysis</b>"
+                        f"\\n• Higher-timeframe alignment: <b>{decision.alignment_score:.1f}/100</b>"
+                        f"\\n• M5 confirmation: <b>{decision.lower_timeframe_score:.1f}/100</b>"
+                        "\\n• W1 → D1 → H4 → H1 → M15 → M5"
+                    )
+                else:
+                    message += (
+                        "\\n\\n🧭 <b>تحلیل چندتایم‌فریمی</b>"
+                        f"\\n• هم‌جهتی تایم‌فریم‌های بالاتر: <b>{decision.alignment_score:.1f}/100</b>"
+                        f"\\n• تأیید M5: <b>{decision.lower_timeframe_score:.1f}/100</b>"
+                        "\\n• W1 → D1 → H4 → H1 → M15 → M5"
+                    )
+                if decision.reasons:
+                    message += "\\n" + "\\n".join(f"• {reason}" for reason in decision.reasons[:4])
                 await bot.send_message(chat_id=chat_id, text=message, parse_mode="HTML")
                 self._state.put(notification_key, "sent")
                 sent += 1
