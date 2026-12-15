@@ -259,7 +259,7 @@ class ContinuousMarketScanner:
             return "M5"
         if any(item.startswith("setup_quality=") for item in diagnostics):
             return "SETUP"
-        if any(item.startswith(("confidence=", "rr=", "conflict_state=", "signal_decay=", "portfolio_risk_blocked=")) for item in diagnostics):
+        if any(item.startswith(("confidence=", "rr=", "conflict_state=", "signal_decay=", "portfolio_risk_blocked=", "macro_risk=")) for item in diagnostics):
             return "RISK"
         if any(item.startswith("m15_signal=") for item in diagnostics):
             return "M15"
