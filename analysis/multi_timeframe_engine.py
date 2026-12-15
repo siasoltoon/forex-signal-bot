@@ -187,6 +187,9 @@ class MultiTimeframeAnalysisEngine:
     def _setup_direction(cls, report: AnalysisReport) -> tuple[str | None, str]:
         """Resolve an M15 setup hypothesis without forcing a trade signal."""
         signal = str(getattr(report, "signal", "")).upper()
+        macro_risk = str(getattr(report, "macro_risk_level", "NORMAL")).upper()
+        if macro_risk in {"ELEVATED", "CRISIS"}:
+            return None, "macro_risk"
         if signal in cls.EXECUTABLE:
             return ("BUY" if "BUY" in signal else "SELL", "signal")
 
@@ -196,7 +199,6 @@ class MultiTimeframeAnalysisEngine:
 
         decay = str(getattr(report, "signal_decay", "FRESH")).upper()
         crisis = str(getattr(report, "crisis_mode", "NORMAL")).upper()
-        macro_risk = str(getattr(report, "macro_risk_level", "NORMAL")).upper()
         if decay in {"STALE", "INVALID"} or crisis in {"CRISIS", "EXTREME"}:
             return None, "blocked_safety_state"
         if bool(getattr(report, "portfolio_risk_blocked", False)):
