@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import os
 import time
 from contextvars import ContextVar
 from datetime import timedelta
@@ -34,13 +35,19 @@ class ProviderManager:
     DEFAULT_PROVIDERS: tuple[str, ...] = ("oanda", "finnhub", "alphavantage", "binance", "twelvedata")
     DEFAULT_RETRIES = 2
 
-    def __init__(self, providers: Iterable[ProviderReference] | None = None, *, retries: int = DEFAULT_RETRIES, retry_delay: float = 0.5, cooldown_seconds: float = 30.0, request_timeout_seconds: float = 15.0) -> None:
+    def __init__(self, providers: Iterable[ProviderReference] | None = None, *, retries: int = DEFAULT_RETRIES, retry_delay: float = 0.5, cooldown_seconds: float = 30.0, request_timeout_seconds: float | None = None) -> None:
         raw_providers = list(self.DEFAULT_PROVIDERS if providers is None else providers)
         if not raw_providers:
             raise ValueError("At least one provider must be configured.")
         self.retries = self._validate_non_negative_int(retries, "retries")
         self.retry_delay = self._validate_non_negative_number(retry_delay, "retry_delay")
         self.cooldown_seconds = self._validate_non_negative_number(cooldown_seconds, "cooldown_seconds")
+        if request_timeout_seconds is None:
+            raw_timeout = os.getenv("PROVIDER_REQUEST_TIMEOUT_SECONDS", "15").strip()
+            try:
+                request_timeout_seconds = float(raw_timeout)
+            except ValueError as error:
+                raise ValueError("PROVIDER_REQUEST_TIMEOUT_SECONDS must be numeric.") from error
         self.request_timeout_seconds = self._validate_non_negative_number(request_timeout_seconds, "request_timeout_seconds")
         if self.request_timeout_seconds <= 0:
             raise ValueError("request_timeout_seconds must be greater than zero.")
