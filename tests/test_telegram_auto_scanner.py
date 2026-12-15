@@ -257,3 +257,56 @@ async def test_continuous_scanner_loop_survives_cycle_failure(monkeypatch):
     assert len(calls) == 2
     # The second scan raises CancelledError before the loop reaches its next sleep.
     assert sleep_calls == 1
+
+
+def test_auto_scanner_registers_delivered_signals_idempotently(monkeypatch):
+    import services.telegram.auto_scanner as auto_scanner_module
+
+    tracked = {}
+    calls = []
+
+    def fake_list_tracking(user_id):
+        return list(tracked.get(user_id, {}).values())
+
+    def fake_track_report(user_id, symbol, timeframe, report):
+        calls.append(user_id)
+        item = SimpleNamespace(
+            user_id=user_id,
+            symbol=symbol,
+            timeframe=timeframe,
+            signal=report.signal,
+            entry=report.entry_price,
+            stop_loss=report.stop_loss,
+            take_profit_1=report.take_profit_1,
+            take_profit_2=report.take_profit_2,
+            take_profit_3=report.take_profit_3,
+            reached_targets=["TP1"],
+        )
+        tracked.setdefault(user_id, {})[(symbol, timeframe)] = item
+        return item
+
+    monkeypatch.setattr(auto_scanner_module, "list_tracking", fake_list_tracking)
+    monkeypatch.setattr(auto_scanner_module, "track_report", fake_track_report)
+    report = SimpleNamespace(
+        signal="BUY",
+        entry_price=100.0,
+        stop_loss=95.0,
+        take_profit_1=105.0,
+        take_profit_2=110.0,
+        take_profit_3=115.0,
+    )
+    decision = SimpleNamespace(
+        symbol="EURUSD",
+        setup_timeframe="M15",
+        setup_report=report,
+    )
+
+    ContinuousMarketScanner._ensure_signal_tracking(77, decision)
+    ContinuousMarketScanner._ensure_signal_tracking(77, decision)
+
+    assert calls == [77]
+    assert tracked[77][("EURUSD", "M15")].reached_targets == ["TP1"]
+
+    report.entry_price = 101.0
+    ContinuousMarketScanner._ensure_signal_tracking(77, decision)
+    assert calls == [77, 77]
