@@ -306,11 +306,12 @@ class ContinuousMarketScanner:
                 return ScanOutcome.ALREADY_PROCESSED
 
             context = await self._context_for_symbol(market_data, symbol, m15)
+            analyze_kwargs = {"symbol": symbol, "style_ids": style_ids}
+            if macro_risk is not None:
+                analyze_kwargs["macro_risk"] = macro_risk
             decision, diagnostics = self._engine.analyze_with_diagnostics(
                 context,
-                symbol=symbol,
-                style_ids=style_ids,
-                macro_risk=macro_risk,
+                **analyze_kwargs,
             )
             if decision is None:
                 stage = self._diagnostic_stage(diagnostics)
