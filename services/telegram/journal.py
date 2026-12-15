@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
+import hashlib
 import html
 import math
 from typing import Any
@@ -77,7 +78,23 @@ def list_entries(user_id: int, limit: int = 10) -> list[JournalEntry]:
     return list(reversed(entries))[:limit]
 
 
-def close_entry(user_id: int, index: int, result: str, exit_price: float | None = None) -> JournalEntry:
+def journal_entry_token(user_id: int, entry: JournalEntry | dict[str, Any]) -> str:
+    """Return a short stable identity token for a Telegram close action."""
+    values = asdict(entry) if isinstance(entry, JournalEntry) else entry
+    identity = "|".join(str(values.get(key, "")) for key in (
+        "symbol", "side", "entry", "stop_loss", "take_profit", "created_at"
+    ))
+    return hashlib.sha256(f"{user_id}|{identity}".encode("utf-8")).hexdigest()[:10]
+
+
+def close_entry(
+    user_id: int,
+    index: int,
+    result: str,
+    exit_price: float | None = None,
+    *,
+    expected_token: str | None = None,
+) -> JournalEntry:
     """Close the newest-first entry selected in the Telegram journal."""
     normalized_result = str(result).strip().upper()
     if normalized_result not in {"TP", "TP1", "TP2", "TP3", "SL", "MANUAL"}:
@@ -88,6 +105,8 @@ def close_entry(user_id: int, index: int, result: str, exit_price: float | None 
         raise TypeError("exit_price must be a number or None")
 
     def _close(item: dict) -> dict:
+        if expected_token is not None and journal_entry_token(user_id, item) != expected_token:
+            raise ValueError("journal entry changed after the close menu was displayed")
         if str(item.get("status", "OPEN")).upper() != "OPEN":
             raise ValueError("journal entry is already closed")
         resolved_exit = exit_price
@@ -162,4 +181,4 @@ def export_entries(user_id: int) -> list[dict[str, Any]]:
     return [asdict(entry) for entry in list_entries(user_id, limit=1000)]
 
 
-__all__ = ["JournalEntry", "add_entry", "list_entries", "close_entry", "journal_stats", "format_journal", "export_entries"]
+__all__ = ["JournalEntry", "add_entry", "list_entries", "close_entry", "journal_entry_token", "journal_stats", "format_journal", "export_entries"]
