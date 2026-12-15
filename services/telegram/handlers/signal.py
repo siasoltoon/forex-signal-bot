@@ -220,9 +220,12 @@ async def signal_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             return
 
         report = await MarketAwareAnalysisEngine(market_data=market_data).analyze(candles, symbol=symbol, timeframe=timeframe)
-        if user_id is not None and str(report.signal).upper() in _EXECUTABLE_SIGNALS:
-            track_report(user_id, symbol, timeframe, report)
         await status_message.edit_text(_format_signal(report, symbol, timeframe, state.language if state else "fa"), parse_mode="HTML")
+        if user_id is not None and str(report.signal).upper() in _EXECUTABLE_SIGNALS:
+            try:
+                track_report(user_id, symbol, timeframe, report)
+            except Exception:
+                logger.exception("Signal was delivered but live tracking registration failed for user %s.", user_id)
     except Exception as exc:
         logger.exception("Signal generation failed for %s/%s", symbol, timeframe, exc_info=exc)
         await status_message.edit_text(
