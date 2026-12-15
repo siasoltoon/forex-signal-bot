@@ -11,8 +11,10 @@ from services.telegram.scanner import _configured_scan_symbols, get_scanner_prov
 from services.telegram.state import get_user_state
 from services.telegram.access import _allowed_user_ids
 from services.telegram.handlers.signal import _format_signal
+from services.telegram.tracker import list_tracking, track_report
 from services.telegram.auto_scan_state import AutoScannerStateStore
 from analysis.multi_timeframe_engine import MultiTimeframeAnalysisEngine
+from analysis.market_aware_engine import collect_macro_risk_context
 from profiles import get_profile, build_execution_context
 from core.logger import setup_logger
 
@@ -42,6 +44,7 @@ class ScanOutcome:
     CONFLICT_REJECTED = "conflict_rejected"
     FRESHNESS_REJECTED = "freshness_rejected"
     PORTFOLIO_RISK_REJECTED = "portfolio_risk_rejected"
+    MACRO_RISK_REJECTED = "macro_risk_rejected"
     VALIDATED_SENT = "validated_sent"
     VALIDATED_NO_RECIPIENT = "validated_no_recipient"
     VALIDATED_DELIVERY_PENDING = "validated_delivery_pending"
@@ -193,6 +196,37 @@ class ContinuousMarketScanner:
             f"{chat_id}:{profile_id}"
         )
 
+    @staticmethod
+    def _ensure_signal_tracking(user_id: int, decision) -> None:
+        report = decision.setup_report
+        existing = next(
+            (
+                item for item in list_tracking(user_id)
+                if item.symbol == decision.symbol and item.timeframe == decision.setup_timeframe
+            ),
+            None,
+        )
+        desired = (
+            str(report.signal).upper(),
+            report.entry_price,
+            report.stop_loss,
+            report.take_profit_1,
+            report.take_profit_2,
+            report.take_profit_3,
+        )
+        if existing is not None:
+            current = (
+                existing.signal,
+                existing.entry,
+                existing.stop_loss,
+                existing.take_profit_1,
+                existing.take_profit_2,
+                existing.take_profit_3,
+            )
+            if current == desired:
+                return
+        track_report(user_id, decision.symbol, decision.setup_timeframe, report)
+
     async def _notify(
         self,
         bot,
@@ -221,6 +255,10 @@ class ContinuousMarketScanner:
                     profile_id,
                 )
                 if self._state.get(notification_key) == "sent":
+                    try:
+                        self._ensure_signal_tracking(chat_id, decision)
+                    except Exception:
+                        logger.exception("Automatic signal tracking registration failed for chat %s.", chat_id)
                     sent += 1
                     continue
 
@@ -229,20 +267,31 @@ class ContinuousMarketScanner:
                     decision.setup_report,
                     decision.symbol,
                     decision.setup_timeframe,
+                    language=language,
                 )
-                message += (
-                    "\n\n🧭 <b>تحلیل چندتایم‌فریمی</b>"
-                    f"\n• هم‌جهتی تایم‌فریم‌های بالاتر: <b>{decision.alignment_score:.1f}/100</b>"
-                    f"\n• تأیید M5: <b>{decision.lower_timeframe_score:.1f}/100</b>"
-                    "\n• W1 → D1 → H4 → H1 → M15 → M5"
-                )
-                if decision.reasons:
-                    message += "\n" + "\n".join(f"• {reason}" for reason in decision.reasons[:4])
                 if language == "en":
-                    message = message.replace("تحلیل چندتایم‌فریمی", "Multi-timeframe analysis")
+                    message += (
+                        "\\n\\n🧭 <b>Multi-timeframe analysis</b>"
+                        f"\\n• Higher-timeframe alignment: <b>{decision.alignment_score:.1f}/100</b>"
+                        f"\\n• M5 confirmation: <b>{decision.lower_timeframe_score:.1f}/100</b>"
+                        "\\n• W1 → D1 → H4 → H1 → M15 → M5"
+                    )
+                else:
+                    message += (
+                        "\\n\\n🧭 <b>تحلیل چندتایم‌فریمی</b>"
+                        f"\\n• هم‌جهتی تایم‌فریم‌های بالاتر: <b>{decision.alignment_score:.1f}/100</b>"
+                        f"\\n• تأیید M5: <b>{decision.lower_timeframe_score:.1f}/100</b>"
+                        "\\n• W1 → D1 → H4 → H1 → M15 → M5"
+                    )
+                if decision.reasons:
+                    message += "\\n" + "\\n".join(f"• {reason}" for reason in decision.reasons[:4])
                 await bot.send_message(chat_id=chat_id, text=message, parse_mode="HTML")
                 self._state.put(notification_key, "sent")
                 sent += 1
+                try:
+                    self._ensure_signal_tracking(chat_id, decision)
+                except Exception:
+                    logger.exception("Automatic signal tracking registration failed for chat %s.", chat_id)
             except Exception:
                 logger.exception("Automatic signal notification failed for chat %s.", chat_id)
         return sent, eligible
@@ -256,7 +305,7 @@ class ContinuousMarketScanner:
             return "M5"
         if any(item.startswith("setup_quality=") for item in diagnostics):
             return "SETUP"
-        if any(item.startswith(("confidence=", "rr=", "conflict_state=", "signal_decay=", "portfolio_risk_blocked=")) for item in diagnostics):
+        if any(item.startswith(("confidence=", "rr=", "conflict_state=", "signal_decay=", "portfolio_risk_blocked=", "macro_risk=")) for item in diagnostics):
             return "RISK"
         if any(item.startswith("m15_signal=") for item in diagnostics):
             return "M15"
@@ -268,6 +317,8 @@ class ContinuousMarketScanner:
         if not diagnostics:
             return ScanOutcome.VALIDATION_FAILED
         joined = "|".join(diagnostics)
+        if any(item.startswith("macro_risk=") for item in diagnostics):
+            return ScanOutcome.MACRO_RISK_REJECTED
         if any(item.startswith("role_context=") for item in diagnostics):
             return ScanOutcome.HTF_ALIGNMENT_REJECTED
         if any(item.startswith("execution_trigger=") for item in diagnostics):
@@ -290,7 +341,7 @@ class ContinuousMarketScanner:
             return ScanOutcome.PORTFOLIO_RISK_REJECTED
         return ScanOutcome.VALIDATION_FAILED
 
-    async def _scan_symbol(self, bot, market_data, symbol: str, *, style_ids: tuple[str, ...], recipient_ids: tuple[int, ...], profile_id: str) -> str:
+    async def _scan_symbol(self, bot, market_data, symbol: str, *, style_ids: tuple[str, ...], recipient_ids: tuple[int, ...], profile_id: str, macro_risk: dict[str, object] | None = None) -> str:
         try:
             m15 = await self._fetch_timeframe(market_data, symbol, "M15", force=True)
             latest = m15[-1].timestamp
@@ -302,7 +353,13 @@ class ContinuousMarketScanner:
                 return ScanOutcome.ALREADY_PROCESSED
 
             context = await self._context_for_symbol(market_data, symbol, m15)
-            decision, diagnostics = self._engine.analyze_with_diagnostics(context, symbol=symbol, style_ids=style_ids)
+            analyze_kwargs = {"symbol": symbol, "style_ids": style_ids}
+            if macro_risk is not None:
+                analyze_kwargs["macro_risk"] = macro_risk
+            decision, diagnostics = self._engine.analyze_with_diagnostics(
+                context,
+                **analyze_kwargs,
+            )
             if decision is None:
                 stage = self._diagnostic_stage(diagnostics)
                 logger.info(
@@ -423,6 +480,10 @@ class ContinuousMarketScanner:
                 logger.info("Automatic scanner skipped: no enabled user profiles are due.")
                 return 0
 
+            macro_risk, macro_warnings = await collect_macro_risk_context()
+            for warning in macro_warnings:
+                logger.warning("Automatic scanner macro-risk degradation: %s", warning)
+
             provider_manager = get_scanner_provider_manager(application)
             market_data = MarketDataService(provider_manager=provider_manager)
             semaphore = asyncio.Semaphore(4)
@@ -446,6 +507,7 @@ class ContinuousMarketScanner:
                         style_ids=style_ids,
                         recipient_ids=recipient_ids,
                         profile_id=profile_id,
+                        macro_risk=macro_risk,
                     )
 
             grouped_results: list[str] = []
@@ -488,7 +550,7 @@ class ContinuousMarketScanner:
                 "m15_no_trade=%d m15_neutral=%d m15_directional=%d "
                 "directional_alignment_rejected=%d htf_alignment_rejected=%d "
                 "execution_wait=%d setup_quality_rejected=%d confidence_rejected=%d rr_rejected=%d "
-                "conflict_rejected=%d freshness_rejected=%d portfolio_risk_rejected=%d "
+                "conflict_rejected=%d freshness_rejected=%d portfolio_risk_rejected=%d macro_risk_rejected=%d "
                 "validated_sent=%d validated_no_recipient=%d validated_delivery_pending=%d validation_failed=%d",
                 len(symbols),
                 summary.get(ScanOutcome.DATA_FAILED, 0),
@@ -505,6 +567,7 @@ class ContinuousMarketScanner:
                 summary.get(ScanOutcome.CONFLICT_REJECTED, 0),
                 summary.get(ScanOutcome.FRESHNESS_REJECTED, 0),
                 summary.get(ScanOutcome.PORTFOLIO_RISK_REJECTED, 0),
+                summary.get(ScanOutcome.MACRO_RISK_REJECTED, 0),
                 sent_count,
                 summary.get(ScanOutcome.VALIDATED_NO_RECIPIENT, 0),
                 summary.get(ScanOutcome.VALIDATED_DELIVERY_PENDING, 0),

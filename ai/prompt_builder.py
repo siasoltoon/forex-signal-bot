@@ -75,8 +75,10 @@ Return a structured analytical response.
             default=str,
         )
 
+        response_language = str(context.metadata.get("response_language", "English")).strip() or "English"
         return (
             f"{self.SYSTEM_PROMPT}\n\n"
+            f"Respond in {response_language}.\n\n"
             "MARKET ANALYSIS CONTEXT:\n"
             f"{serialized}\n\n"
             "Analyze this context and provide:\n"
@@ -87,4 +89,6 @@ Return a structured analytical response.
             "5. Risk considerations\n"
             "6. Key invalidation conditions\n"
             "7. Confidence level\n"
+            "8. Journal-informed process feedback when journal history is supplied.\n"
+            "Do not change the supplied trading decision, invent account-currency P/L, or recommend increasing risk.\n"
         )

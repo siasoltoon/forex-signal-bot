@@ -96,7 +96,47 @@ def test_refresh_tracking_stops_buy_when_stop_loss_is_touched(monkeypatch) -> No
     assert list_tracking(1) == []
 
 
-def test_refresh_tracking_marks_buy_target_and_removes_track(monkeypatch) -> None:
+def test_refresh_tracking_keeps_tracking_after_tp1_and_completes_after_tp3(monkeypatch) -> None:
+    _patch_stable_buy_analysis(monkeypatch)
+    item = track_report(1, "EURUSD", "M15", Report("BUY"))
+    notifications: list[str] = []
+
+    first = asyncio.run(
+        refresh_tracking(
+            item,
+            lambda message: collect_notification(notifications, message),
+            FakeMarketData([Candle(high=106.0, low=99.0, close=105.5)]),
+        )
+    )
+    assert first.status == "PARTIAL_TARGET"
+    assert first.reached_targets == ["TP1"]
+    assert list_tracking(1) == [item]
+
+    second = asyncio.run(
+        refresh_tracking(
+            item,
+            lambda message: collect_notification(notifications, message),
+            FakeMarketData([Candle(high=111.0, low=106.0, close=110.5)]),
+        )
+    )
+    assert second.status == "PARTIAL_TARGET"
+    assert second.reached_targets == ["TP1", "TP2"]
+    assert list_tracking(1) == [item]
+
+    third = asyncio.run(
+        refresh_tracking(
+            item,
+            lambda message: collect_notification(notifications, message),
+            FakeMarketData([Candle(high=116.0, low=111.0, close=115.5)]),
+        )
+    )
+    assert third.status == "TARGET_REACHED"
+    assert third.reached_targets == ["TP1", "TP2", "TP3"]
+    assert list_tracking(1) == []
+    assert len(notifications) == 3
+
+
+def test_refresh_tracking_records_all_targets_crossed_in_one_candle(monkeypatch) -> None:
     _patch_stable_buy_analysis(monkeypatch)
     item = track_report(1, "EURUSD", "M15", Report("BUY"))
     notifications: list[str] = []
@@ -105,13 +145,14 @@ def test_refresh_tracking_marks_buy_target_and_removes_track(monkeypatch) -> Non
         refresh_tracking(
             item,
             lambda message: collect_notification(notifications, message),
-            FakeMarketData([Candle(high=106.0, low=99.0, close=104.0)]),
+            FakeMarketData([Candle(high=111.0, low=99.0, close=110.5)]),
         )
     )
 
-    assert result.status == "TARGET_REACHED"
-    assert notifications and "TP1 لمس شد" in notifications[0]
-    assert list_tracking(1) == []
+    assert result.status == "PARTIAL_TARGET"
+    assert result.reached_targets == ["TP1", "TP2"]
+    assert "TP1، TP2" in notifications[0]
+    assert list_tracking(1) == [item]
 
 
 def test_refresh_tracking_records_signal_change_and_updates_timestamp(monkeypatch) -> None:
@@ -158,3 +199,56 @@ def test_track_report_records_creation_event(monkeypatch):
     item = tracker.track_report(7, "EURUSD", "M15", report)
     assert item.events
     assert item.events[0]["type"] == "CREATED"
+    assert item.reached_targets == []
+
+
+def test_refresh_tracking_preserves_partial_target_state_without_repeating_events(monkeypatch) -> None:
+    _patch_stable_buy_analysis(monkeypatch)
+    item = track_report(1, "EURUSD", "M15", Report("BUY"))
+    notifications: list[str] = []
+
+    asyncio.run(
+        refresh_tracking(
+            item,
+            lambda message: collect_notification(notifications, message),
+            FakeMarketData([Candle(high=106.0, low=99.0, close=105.5)]),
+        )
+    )
+    result = asyncio.run(
+        refresh_tracking(
+            item,
+            lambda message: collect_notification(notifications, message),
+            FakeMarketData([Candle(high=108.0, low=106.0, close=107.0)]),
+        )
+    )
+
+    assert result.status == "PARTIAL_TARGET"
+    assert result.reached_targets == ["TP1"]
+    assert len(notifications) == 1
+    assert list_tracking(1) == [item]
+
+
+def test_refresh_tracking_retires_invalidated_setup_after_notification(monkeypatch) -> None:
+    item = track_report(1, "EURUSD", "M15", Report("BUY"))
+    notifications: list[str] = []
+
+    class FakeEngine:
+        def __init__(self, **kwargs) -> None:
+            self.market_data = kwargs["market_data"]
+
+        async def analyze(self, candles, *, symbol: str, timeframe: str):
+            return Report("WAIT", entry_price=None, stop_loss=None,
+                          take_profit_1=None, take_profit_2=None, take_profit_3=None)
+
+    monkeypatch.setattr(tracker_module, "MarketAwareAnalysisEngine", FakeEngine)
+    result = asyncio.run(
+        refresh_tracking(
+            item,
+            lambda message: collect_notification(notifications, message),
+            FakeMarketData([Candle(high=101.0, low=99.0, close=100.5)]),
+        )
+    )
+
+    assert result.status == "INVALIDATED"
+    assert notifications and "سیگنال فعلی" in notifications[0]
+    assert list_tracking(1) == []

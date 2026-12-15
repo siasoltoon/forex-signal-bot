@@ -152,3 +152,37 @@ def test_signal_failure_surfaces_nested_provider_reason():
     )
     rendered = _format_signal_failure(error, "BTCUSDT", "M15")
     assert "Twelve Data API error for BTC/USDT: symbol not found" in rendered
+
+
+def test_signal_formatter_localizes_english_report_and_escapes_market_symbol():
+    from types import SimpleNamespace
+    from services.telegram.handlers.signal import _format_signal
+
+    report = SimpleNamespace(
+        signal="BUY",
+        score=72.0,
+        confidence=0.8,
+        trade_grade="A",
+        trade_quality=82.0,
+        trend="bullish",
+        structure="BOS",
+        entry_price=1.1,
+        stop_loss=1.09,
+        take_profit_1=1.12,
+        take_profit_2=1.13,
+        take_profit_3=1.14,
+        risk_reward=2.0,
+        macro_risk_level="NORMAL",
+        portfolio_risk_blocked=False,
+        warnings=[],
+        reasons=["Higher timeframe confirmation."],
+    )
+
+    rendered = _format_signal(report, "EURUSD<&", "M15", language="en")
+
+    assert "New Signal" in rendered
+    assert "Decision" in rendered
+    assert "Entry" in rendered
+    assert "Stop loss" in rendered
+    assert "EURUSD<&" not in rendered
+    assert "EURUSD&lt;&amp;" in rendered

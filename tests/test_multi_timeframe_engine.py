@@ -27,9 +27,14 @@ class FakeEngine:
     def __init__(self, reports):
         self.reports = reports
 
-    def analyze(self, candles, *, signal_max_age_seconds):
+    def analyze(self, candles, *, signal_max_age_seconds, macro_risk=None):
         timeframe = candles[0]
-        return self.reports[timeframe]
+        result = self.reports[timeframe]
+        if macro_risk is not None:
+            result = SimpleNamespace(
+                **{**result.__dict__, "macro_risk_level": macro_risk["risk_level"]}
+            )
+        return result
 
 
 def test_multi_timeframe_requires_all_context_layers():
@@ -303,3 +308,45 @@ def test_multi_timeframe_reports_exact_failed_higher_timeframe_gate():
     assert "H4=56.0>=50.0" in blocked
     assert "H1=54.0>=55.0" in blocked
     assert "failed=H1_failed" in blocked
+
+
+def test_multi_timeframe_blocks_executable_setup_when_macro_risk_is_elevated():
+    reports = {
+        "W1": report(72),
+        "D1": report(68),
+        "H4": report(58),
+        "H1": report(67),
+        "M15": report(78, "BUY", quality=85, confidence=0.82, rr=2.4),
+        "M5": report(66),
+    }
+    engine = MultiTimeframeAnalysisEngine(FakeEngine(reports))
+    candles = {key: [key] for key in reports}
+
+    decision, diagnostics = engine.analyze_with_diagnostics(
+        candles,
+        macro_risk={"risk_level": "ELEVATED", "events": []},
+    )
+
+    assert decision is None
+    assert "macro_risk=ELEVATED" in diagnostics
+
+
+def test_multi_timeframe_allows_executable_setup_when_macro_risk_is_normal():
+    reports = {
+        "W1": report(72),
+        "D1": report(68),
+        "H4": report(58),
+        "H1": report(67),
+        "M15": report(78, "BUY", quality=85, confidence=0.82, rr=2.4),
+        "M5": report(66),
+    }
+    engine = MultiTimeframeAnalysisEngine(FakeEngine(reports))
+    candles = {key: [key] for key in reports}
+
+    decision, diagnostics = engine.analyze_with_diagnostics(
+        candles,
+        macro_risk={"risk_level": "NORMAL", "events": []},
+    )
+
+    assert decision is not None
+    assert decision.direction == "BUY"

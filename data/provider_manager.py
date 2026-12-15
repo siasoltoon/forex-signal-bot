@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import os
 import time
 from contextvars import ContextVar
 from datetime import timedelta
@@ -34,13 +35,22 @@ class ProviderManager:
     DEFAULT_PROVIDERS: tuple[str, ...] = ("oanda", "finnhub", "alphavantage", "binance", "twelvedata")
     DEFAULT_RETRIES = 2
 
-    def __init__(self, providers: Iterable[ProviderReference] | None = None, *, retries: int = DEFAULT_RETRIES, retry_delay: float = 0.5, cooldown_seconds: float = 30.0) -> None:
+    def __init__(self, providers: Iterable[ProviderReference] | None = None, *, retries: int = DEFAULT_RETRIES, retry_delay: float = 0.5, cooldown_seconds: float = 30.0, request_timeout_seconds: float | None = None) -> None:
         raw_providers = list(self.DEFAULT_PROVIDERS if providers is None else providers)
         if not raw_providers:
             raise ValueError("At least one provider must be configured.")
         self.retries = self._validate_non_negative_int(retries, "retries")
         self.retry_delay = self._validate_non_negative_number(retry_delay, "retry_delay")
         self.cooldown_seconds = self._validate_non_negative_number(cooldown_seconds, "cooldown_seconds")
+        if request_timeout_seconds is None:
+            raw_timeout = os.getenv("PROVIDER_REQUEST_TIMEOUT_SECONDS", "15").strip()
+            try:
+                request_timeout_seconds = float(raw_timeout)
+            except ValueError as error:
+                raise ValueError("PROVIDER_REQUEST_TIMEOUT_SECONDS must be numeric.") from error
+        self.request_timeout_seconds = self._validate_non_negative_number(request_timeout_seconds, "request_timeout_seconds")
+        if self.request_timeout_seconds <= 0:
+            raise ValueError("request_timeout_seconds must be greater than zero.")
         self._providers: tuple[str, ...]
         self._provider_instances: dict[str, MarketDataProvider] = {}
         self._provider_objects: dict[str, MarketDataProvider] = {}
@@ -65,6 +75,17 @@ class ProviderManager:
         if not self._providers:
             raise ValueError("At least one provider must be configured.")
         self._cooldowns: dict[str, float] = {}
+        self._health: dict[str, dict[str, object]] = {
+            name: {
+                "total_successes": 0,
+                "total_failures": 0,
+                "consecutive_failures": 0,
+                "last_success_at": None,
+                "last_failure_at": None,
+                "last_error_type": None,
+            }
+            for name in self._providers
+        }
         self._last_failures: ContextVar[tuple[ProviderFailure, ...]] = ContextVar("provider_manager_last_failures", default=())
 
     @staticmethod
@@ -132,6 +153,17 @@ class ProviderManager:
         self._provider_objects = objects
         self._provider_instances = {name: instance for name, instance in self._provider_instances.items() if name in active}
         self._cooldowns = {name: expiry for name, expiry in self._cooldowns.items() if name in active}
+        self._health = {
+            name: self._health.get(name, {
+                "total_successes": 0,
+                "total_failures": 0,
+                "consecutive_failures": 0,
+                "last_success_at": None,
+                "last_failure_at": None,
+                "last_error_type": None,
+            })
+            for name in self._providers
+        }
 
     def _get_provider(self, provider_name: str) -> MarketDataProvider:
         if provider_name in self._provider_objects:
@@ -158,6 +190,36 @@ class ProviderManager:
         if self.cooldown_seconds > 0:
             self._cooldowns[provider_name] = time.monotonic() + self.cooldown_seconds
 
+    def _record_success(self, provider_name: str) -> None:
+        health = self._health.setdefault(provider_name, {
+            "total_successes": 0,
+            "total_failures": 0,
+            "consecutive_failures": 0,
+            "last_success_at": None,
+            "last_failure_at": None,
+            "last_error_type": None,
+        })
+        health["total_successes"] = int(health["total_successes"]) + 1
+        health["consecutive_failures"] = 0
+        health["last_success_at"] = time.time()
+        health["last_error_type"] = None
+
+    def _record_failure(self, provider_name: str, error: Exception) -> None:
+        health = self._health.setdefault(provider_name, {
+            "total_successes": 0,
+            "total_failures": 0,
+            "consecutive_failures": 0,
+            "last_success_at": None,
+            "last_failure_at": None,
+            "last_error_type": None,
+        })
+        health["total_failures"] = int(health["total_failures"]) + 1
+        health["consecutive_failures"] = int(health["consecutive_failures"]) + 1
+        health["last_failure_at"] = time.time()
+        # Do not expose raw provider messages: some SDKs include request URLs
+        # or query parameters that may contain credentials.
+        health["last_error_type"] = type(error).__name__
+
     def clear_cooldown(self, provider_name: str) -> None:
         self._cooldowns.pop(provider_name, None)
         try:
@@ -176,7 +238,10 @@ class ProviderManager:
         last_error: Exception | None = None
         for attempt in range(1, self.retries + 2):
             try:
-                candles = await provider.get_candles(symbol=symbol, timeframe=timeframe, limit=limit)
+                candles = await asyncio.wait_for(
+                    provider.get_candles(symbol=symbol, timeframe=timeframe, limit=limit),
+                    timeout=self.request_timeout_seconds,
+                )
                 validated = self._validate_result(provider_name, candles, symbol, timeframe)
                 if not validated:
                     raise ApplicationError("Provider returned no candles.", {"provider": provider_name, "symbol": symbol, "timeframe": timeframe})
@@ -293,9 +358,11 @@ class ProviderManager:
                 if not candles:
                     raise ApplicationError("Provider returned no usable candles.", {"provider": provider_name, "symbol": normalized_symbol, "timeframe": normalized_timeframe})
                 self._cooldowns.pop(provider_name, None)
+                self._record_success(provider_name)
                 self._last_failures.set(tuple(failures))
                 return candles
             except Exception as error:
+                self._record_failure(provider_name, error)
                 self._put_in_cooldown(provider_name)
                 logger.warning("Provider %s exhausted. Trying next provider: %s", provider_name, error)
 
@@ -304,7 +371,29 @@ class ProviderManager:
 
     def status(self) -> dict[str, object]:
         now = time.monotonic()
-        return {"providers": list(self._providers), "cached_instances": list(self._provider_instances.keys()), "injected_instances": list(self._provider_objects.keys()), "cooldowns": {name: max(0.0, expiry - now) for name, expiry in self._cooldowns.items()}, "retries": self.retries, "retry_delay": self.retry_delay, "cooldown_seconds": self.cooldown_seconds}
+        health: dict[str, dict[str, object]] = {}
+        for name in self._providers:
+            raw = self._health[name]
+            cooldown_remaining = max(0.0, self._cooldowns.get(name, 0.0) - now)
+            consecutive_failures = int(raw["consecutive_failures"])
+            health[name] = {
+                **raw,
+                "state": "COOLDOWN" if cooldown_remaining > 0 else (
+                    "DEGRADED" if consecutive_failures else "HEALTHY"
+                ),
+                "cooldown_remaining_seconds": round(cooldown_remaining, 3),
+            }
+        return {
+            "providers": list(self._providers),
+            "cached_instances": list(self._provider_instances.keys()),
+            "injected_instances": list(self._provider_objects.keys()),
+            "cooldowns": {name: max(0.0, expiry - now) for name, expiry in self._cooldowns.items()},
+            "health": health,
+            "retries": self.retries,
+            "retry_delay": self.retry_delay,
+            "cooldown_seconds": self.cooldown_seconds,
+            "request_timeout_seconds": self.request_timeout_seconds,
+        }
 
 
 __all__ = ["ProviderFailure", "ProviderManager"]

@@ -122,7 +122,7 @@ class Settings:
     health_port: int = 8080
     ai_enabled: bool = False
     ai_api_key: Optional[str] = None
-    ai_model: str = "gpt-5.6-luna"
+    ai_model: str = "gpt-4.1-mini"
     ai_temperature: float = 0.2
     request_timeout: int = 30
     max_retries: int = 3
@@ -222,7 +222,7 @@ class Settings:
             health_port=_get_int("PORT", 8080),
             ai_enabled=ai_enabled,
             ai_api_key=ai_api_key,
-            ai_model=_get_env("AI_MODEL", "gpt-5.6-luna"),
+            ai_model=_get_env("AI_MODEL", "gpt-4.1-mini"),
             ai_temperature=_get_float("AI_TEMPERATURE", 0.2),
             request_timeout=_get_int("REQUEST_TIMEOUT", 30),
             max_retries=_get_int("MAX_RETRIES", 3),
