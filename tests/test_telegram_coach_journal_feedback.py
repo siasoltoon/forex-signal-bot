@@ -147,3 +147,18 @@ def test_async_coach_falls_back_when_optional_ai_provider_fails():
 
     assert "AI coaching is unavailable" in rendered
     assert "Wait" in rendered
+
+
+def test_async_coach_preserves_deterministic_feedback_when_ai_configuration_is_invalid(monkeypatch):
+    import asyncio
+    from config.settings import Settings
+    from services.telegram.coach import explain_report_async
+
+    def fail_load():
+        raise ValueError("AI_API_KEY is required")
+
+    monkeypatch.setattr(Settings, "load", staticmethod(fail_load))
+    rendered = asyncio.run(explain_report_async(_report(), language="en"))
+
+    assert "Wait" in rendered
+    assert "AI configuration is invalid" in rendered
