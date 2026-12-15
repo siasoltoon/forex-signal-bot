@@ -138,6 +138,26 @@ async def test_notification_retry_skips_already_delivered_recipient(monkeypatch)
         ),
     )
     monkeypatch.setattr(auto_scanner_module, "_format_signal", lambda *args, **kwargs: "signal")
+    tracked = {}
+    tracking_calls = []
+
+    def fake_list_tracking(user_id):
+        return list(tracked.get(user_id, {}).values())
+
+    def fake_track_report(user_id, symbol, timeframe, report):
+        tracking_calls.append(user_id)
+        item = SimpleNamespace(
+            user_id=user_id, symbol=symbol, timeframe=timeframe,
+            signal=report.signal, entry=report.entry_price,
+            stop_loss=report.stop_loss, take_profit_1=report.take_profit_1,
+            take_profit_2=report.take_profit_2, take_profit_3=report.take_profit_3,
+            reached_targets=[],
+        )
+        tracked.setdefault(user_id, {})[(symbol, timeframe)] = item
+        return item
+
+    monkeypatch.setattr(auto_scanner_module, "list_tracking", fake_list_tracking)
+    monkeypatch.setattr(auto_scanner_module, "track_report", fake_track_report)
 
     class FakeBot:
         def __init__(self):
@@ -153,7 +173,7 @@ async def test_notification_retry_skips_already_delivered_recipient(monkeypatch)
         symbol="BTCUSDT",
         setup_timeframe="M15",
         direction="BUY",
-        setup_report=SimpleNamespace(),
+        setup_report=SimpleNamespace(signal="BUY", entry_price=100.0, stop_loss=95.0, take_profit_1=105.0, take_profit_2=110.0, take_profit_3=115.0),
         alignment_score=80.0,
         lower_timeframe_score=70.0,
         reasons=[],
@@ -165,6 +185,8 @@ async def test_notification_retry_skips_already_delivered_recipient(monkeypatch)
     )
     assert (first_sent, first_eligible) == (1, 2)
     assert bot.calls == [101, 202]
+    assert tracking_calls == [101]
+    assert set(tracked) == {101}
 
     bot.fail_202 = False
     second_sent, second_eligible = await scanner._notify(
@@ -172,6 +194,8 @@ async def test_notification_retry_skips_already_delivered_recipient(monkeypatch)
     )
     assert (second_sent, second_eligible) == (2, 2)
     assert bot.calls == [101, 202, 202]
+    assert tracking_calls == [101, 202]
+    assert set(tracked) == {101, 202}
 
 
 
