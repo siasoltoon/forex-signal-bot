@@ -231,6 +231,7 @@ class ContinuousMarketScanner:
                     decision.setup_report,
                     decision.symbol,
                     decision.setup_timeframe,
+                    language=language,
                 )
                 message += (
                     "\n\n🧭 <b>تحلیل چندتایم‌فریمی</b>"
