@@ -13,8 +13,8 @@ _SIGNAL_ACTIONS = {
 }
 
 
-def explain_report(report: AnalysisReport) -> str:
-    """Deterministic coaching based only on the production analysis report."""
+def explain_report(report: AnalysisReport, journal_entries: list[dict] | None = None) -> str:
+    """Explain the current report and derive cautious feedback from recorded journal outcomes."""
     confidence = max(0.0, min(1.0, float(report.confidence))) * 100
     action = _SIGNAL_ACTIONS.get(str(report.signal).upper(), "فعلاً از ورود عجولانه خودداری کنید.")
     lines = [
@@ -34,6 +34,30 @@ def explain_report(report: AnalysisReport) -> str:
     if report.warnings:
         lines.extend(["", "⚠️ <b>چیزهایی که باید مراقبشان باشید:</b>"])
         lines.extend(f"• {warning}" for warning in report.warnings[:5])
+    if journal_entries is not None:
+        closed = [
+            entry for entry in journal_entries
+            if isinstance(entry, dict) and str(entry.get("status", "")).upper() == "CLOSED"
+        ]
+        measured = [
+            float(entry["pnl"]) for entry in closed
+            if isinstance(entry.get("pnl"), (int, float)) and not isinstance(entry.get("pnl"), bool)
+        ]
+        wins = sum(1 for value in measured if value > 0)
+        losses = sum(1 for value in measured if value < 0)
+        lines.extend(["", "📒 <b>بازخورد ژورنال معاملاتی</b>"])
+        lines.append(f"• معاملات بسته‌شده: {len(closed)} | دارای قیمت خروج: {len(measured)}")
+        if measured:
+            win_rate = wins / len(measured) * 100
+            realized = sum(measured)
+            lines.append(f"• نرخ برد ثبت‌شده: {win_rate:.1f}% ({wins} برد / {losses} باخت)")
+            lines.append(f"• مجموع حرکت قیمت ثبت‌شده: {realized:+.5f}")
+            if losses > wins:
+                lines.append("• الگوی قابل توجه: تعداد معاملات زیان‌ده از بردها بیشتر است؛ قبل از ورود بعدی، کیفیت ستاپ و رعایت حد ضرر را بازبینی کنید.")
+            elif wins and win_rate >= 60:
+                lines.append("• روند ثبت‌شده مثبت است؛ اندازه ریسک را افزایش ندهید و همین انضباط را حفظ کنید.")
+        else:
+            lines.append("• هنوز خروج‌های دارای قیمت کافی برای ارزیابی عملکرد ثبت نشده‌اند؛ ابتدا نتایج معاملات را در ژورنال ثبت کنید.")
     lines.extend([
         "",
         "🛡 این مربی سود قطعی وعده نمی‌دهد و در صورت نبود شرایط مناسب، گزینه عدم معامله را حفظ می‌کند.",
