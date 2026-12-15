@@ -1,12 +1,17 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-import math
+import asyncio
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+import math
+import os
+from threading import Lock
 
 from analysis.atr_engine import ATREngine
 from analysis.currency import get_contract_size, get_quote_currency
 from analysis.full_engine import FullAnalysisEngine
+from analysis.macro_risk import FREDProvider, MacroRiskEngine, NewsAPIProvider
 from analysis.risk_engine import RiskEngine
 from config.settings import Settings
 from config.symbols import TIMEFRAME_MINUTES, normalize_symbol, normalize_timeframe
@@ -16,14 +21,60 @@ from services.market_data.currency_conversion import CurrencyConversionService
 from services.market_data.service import MarketDataService
 
 
+_MACRO_RISK_LOCK = Lock()
+
+
+@lru_cache(maxsize=4)
+def _configured_macro_risk_engine(news_api_key: str, fred_api_key: str) -> MacroRiskEngine | None:
+    providers = []
+    if news_api_key:
+        providers.append(NewsAPIProvider(api_key=news_api_key))
+    if fred_api_key:
+        providers.append(FREDProvider(api_key=fred_api_key))
+    return MacroRiskEngine(providers=providers, cache_ttl_seconds=300) if providers else None
+
+
+def _collect_macro_risk(engine: MacroRiskEngine) -> tuple[dict[str, object], list[str]]:
+    raw_series = os.getenv("FRED_SERIES_IDS", "CPIAUCSL,FEDFUNDS,UNRATE")
+    series_ids = [item.strip().upper() for item in raw_series.split(",") if item.strip()]
+    with _MACRO_RISK_LOCK:
+        result = engine.collect_and_assess(series_ids=series_ids)
+    provider_status = str(result.get("provider_status", "NO_DATA")).upper()
+    risk_level = str(result.get("risk_level", "NORMAL")).upper()
+    warnings: list[str] = []
+    if provider_status == "EXTERNAL_DEPENDENCY":
+        # A configured but unavailable macro feed must not silently permit a
+        # fresh executable setup. ELEVATED is mapped to WAIT by DecisionEngine.
+        risk_level = "ELEVATED"
+        warnings.append("Macro/news risk feed is unavailable; new entries are held at WAIT until the feed recovers.")
+    if risk_level not in {"NORMAL", "ELEVATED", "CRISIS"}:
+        risk_level = "ELEVATED"
+        warnings.append("Macro/news provider returned an unsupported risk level; new entries are held at WAIT.")
+    return {"risk_level": risk_level, "events": result.get("events", [])}, warnings
+
+
 class MarketAwareAnalysisEngine:
     """Bind completed analysis to its real market and currency context."""
 
-    def __init__(self, *, market_data: MarketDataService, settings: Settings | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        market_data: MarketDataService,
+        settings: Settings | None = None,
+        macro_risk_engine: MacroRiskEngine | None = None,
+    ) -> None:
         self.market_data = market_data
         self.settings = settings or Settings.load()
         self.analysis_engine = FullAnalysisEngine()
         self.conversion_service = CurrencyConversionService(market_data)
+        news_key = os.getenv("NEWSAPI_API_KEY", "").strip()
+        fred_key = os.getenv("FRED_API_KEY", "").strip()
+        self.macro_risk_engine = macro_risk_engine or _configured_macro_risk_engine(news_key, fred_key)
+
+    async def _macro_context(self) -> tuple[dict[str, object] | None, list[str]]:
+        if self.macro_risk_engine is None:
+            return None, []
+        return await asyncio.to_thread(_collect_macro_risk, self.macro_risk_engine)
 
     @staticmethod
     def _current_price(candles) -> float:
@@ -105,8 +156,17 @@ class MarketAwareAnalysisEngine:
         quote_currency = get_quote_currency(normalized_symbol)
         contract_size = get_contract_size(normalized_symbol)
 
-        report = self.analysis_engine.analyze(candles)
-        report = replace(report, symbol=normalized_symbol, timeframe=normalized_timeframe)
+        macro_context, macro_warnings = await self._macro_context()
+        if macro_context is None:
+            report = self.analysis_engine.analyze(candles)
+        else:
+            report = self.analysis_engine.analyze(candles, macro_risk=macro_context)
+        report = replace(
+            report,
+            symbol=normalized_symbol,
+            timeframe=normalized_timeframe,
+            warnings=report.warnings + macro_warnings,
+        )
 
         if not self.settings.account_currency:
             return report
