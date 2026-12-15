@@ -201,8 +201,8 @@ class MultiTimeframeAnalysisEngine:
             return None, "blocked_safety_state"
         if bool(getattr(report, "portfolio_risk_blocked", False)):
             return None, "portfolio_risk"
-        if macro_risk == "CRISIS":
-            return None, "macro_crisis"
+        if macro_risk in {"ELEVATED", "CRISIS"}:
+            return None, "macro_risk"
 
         return cls.SETUP_BIAS_DIRECTIONS[bias], "decision_bias"
 
@@ -349,6 +349,7 @@ class MultiTimeframeAnalysisEngine:
         candles_by_timeframe: Mapping[str, list],
         symbol: str | None = None,
         style_ids: list[str] | tuple[str, ...] | None = None,
+        macro_risk: dict[str, object] | None = None,
     ) -> tuple[MultiTimeframeDecision | None, tuple[str, ...]]:
         """Return the decision plus concise rejection diagnostics for observability."""
         missing = [tf for tf in self.TIMEFRAME_ORDER if not candles_by_timeframe.get(tf)]
@@ -365,6 +366,8 @@ class MultiTimeframeAnalysisEngine:
             # production FullAnalysisEngine accepts profile style selection.
             if style_ids is not None:
                 analyze_kwargs["style_ids"] = style_ids
+            if macro_risk is not None:
+                analyze_kwargs["macro_risk"] = macro_risk
             reports[timeframe] = self.analysis_engine.analyze(candles, **analyze_kwargs)
 
         setup = reports["M15"]
@@ -372,6 +375,8 @@ class MultiTimeframeAnalysisEngine:
         direction, setup_source = self._setup_direction(setup)
         if direction is None:
             diagnostics = list(self._m15_diagnostics(setup, raw_signal))
+            if setup_source == "macro_risk":
+                diagnostics.insert(0, f"macro_risk={str(getattr(setup, 'macro_risk_level', 'ELEVATED')).upper()}")
             diagnostics.insert(1, "setup_direction=NONE")
             return None, tuple(diagnostics)
 
