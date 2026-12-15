@@ -53,6 +53,16 @@ def _collect_macro_risk(engine: MacroRiskEngine) -> tuple[dict[str, object], lis
     return {"risk_level": risk_level, "events": result.get("events", [])}, warnings
 
 
+async def collect_macro_risk_context() -> tuple[dict[str, object] | None, list[str]]:
+    """Collect macro context once per analysis/scanner cycle when a feed is configured."""
+    news_key = os.getenv("NEWSAPI_API_KEY", "").strip()
+    fred_key = os.getenv("FRED_API_KEY", "").strip()
+    engine = _configured_macro_risk_engine(news_key, fred_key)
+    if engine is None:
+        return None, []
+    return await asyncio.to_thread(_collect_macro_risk, engine)
+
+
 class MarketAwareAnalysisEngine:
     """Bind completed analysis to its real market and currency context."""
 
@@ -73,7 +83,7 @@ class MarketAwareAnalysisEngine:
 
     async def _macro_context(self) -> tuple[dict[str, object] | None, list[str]]:
         if self.macro_risk_engine is None:
-            return None, []
+            return await collect_macro_risk_context()
         return await asyncio.to_thread(_collect_macro_risk, self.macro_risk_engine)
 
     @staticmethod
@@ -235,4 +245,4 @@ class MarketAwareAnalysisEngine:
         )
 
 
-__all__ = ["MarketAwareAnalysisEngine"]
+__all__ = ["MarketAwareAnalysisEngine", "collect_macro_risk_context"]
