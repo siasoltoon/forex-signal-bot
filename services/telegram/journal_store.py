@@ -70,3 +70,17 @@ class JournalStore:
             data[str(user_id)] = entries
             self._write(data)
             return dict(updated)
+
+    def update_newest_at(self, user_id: int, index: int, updater: Callable[[dict], dict]) -> dict:
+        """Atomically update an entry using the newest-first index shown to users."""
+        with self._lock:
+            data = self._read()
+            entries = data.get(str(user_id), [])
+            if index < 0 or index >= len(entries):
+                raise IndexError("journal entry not found")
+            storage_index = len(entries) - 1 - index
+            updated = updater(dict(entries[storage_index]))
+            entries[storage_index] = updated
+            data[str(user_id)] = entries
+            self._write(data)
+            return dict(updated)
