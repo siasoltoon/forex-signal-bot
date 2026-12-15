@@ -117,11 +117,11 @@ def _parse_tracking_callback(data: str) -> tuple[str, str] | None:
     return parts[1], parts[2]
 
 
-def _parse_journal_close_callback(data: str) -> tuple[int, str] | None:
+def _parse_journal_close_callback(data: str) -> tuple[int, str, str] | None:
     if not data.startswith("journal_close:"):
         return None
     parts = data.split(":")
-    if len(parts) != 4 or not parts[1].isdigit() or len(parts[2]) != 10 or parts[3] not in {"TP", "SL", "MANUAL"}:
+    if len(parts) != 4 or not parts[1].isdigit() or len(parts[2]) != 10 or parts[3] not in {"TP", "TP1", "TP2", "TP3", "SL", "MANUAL"}:
         return None
     return int(parts[1]), parts[2], parts[3]
 
@@ -133,14 +133,32 @@ def _journal_keyboard(user_id: int, language: str) -> InlineKeyboardMarkup:
         if entry.status.upper() != "OPEN":
             continue
         label = f"{entry.symbol}/{entry.side}"
-        buttons.append([
-            InlineKeyboardButton(("🎯 TP " if language == "en" else "🎯 حد سود ") + label,
-                                 callback_data=f"journal_close:{index}:{journal_entry_token(user_id, entry)}:TP"),
-            InlineKeyboardButton(("🛑 SL " if language == "en" else "🛑 حد ضرر ") + label,
-                                 callback_data=f"journal_close:{index}:{journal_entry_token(user_id, entry)}:SL"),
-            InlineKeyboardButton(("✖ Close " if language == "en" else "✖ بستن ") + label,
-                                 callback_data=f"journal_close:{index}:{journal_entry_token(user_id, entry)}:MANUAL"),
-        ])
+        token = journal_entry_token(user_id, entry)
+        target_buttons = []
+        if entry.take_profit is not None:
+            target_buttons.append(InlineKeyboardButton(
+                "🎯 TP1", callback_data=f"journal_close:{index}:{token}:TP1"
+            ))
+        if entry.take_profit_2 is not None:
+            target_buttons.append(InlineKeyboardButton(
+                "🎯 TP2", callback_data=f"journal_close:{index}:{token}:TP2"
+            ))
+        if entry.take_profit_3 is not None:
+            target_buttons.append(InlineKeyboardButton(
+                "🎯 TP3", callback_data=f"journal_close:{index}:{token}:TP3"
+            ))
+        if target_buttons:
+            buttons.append(target_buttons)
+        exit_buttons = []
+        if entry.stop_loss is not None:
+            exit_buttons.append(InlineKeyboardButton(
+                "🛑 SL", callback_data=f"journal_close:{index}:{token}:SL"
+            ))
+        exit_buttons.append(InlineKeyboardButton(
+            ("✖ Close " if language == "en" else "✖ بستن ") + label,
+            callback_data=f"journal_close:{index}:{token}:MANUAL",
+        ))
+        buttons.append(exit_buttons)
     buttons.append([InlineKeyboardButton(t(language, "back"), callback_data="home")])
     return InlineKeyboardMarkup(buttons)
 
@@ -253,7 +271,7 @@ async def menu_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             if duplicate:
                 text = "ℹ️ This active signal is already in your journal." if language == "en" else "ℹ️ این سیگنال فعال قبلاً در ژورنال ثبت شده است."
             else:
-                add_entry(user.id, JournalEntry(symbol=item.symbol, side=item.signal, entry=item.entry, stop_loss=item.stop_loss, take_profit=item.take_profit_1, notes="Added from active signal", status="OPEN"))
+                add_entry(user.id, JournalEntry(symbol=item.symbol, side=item.signal, entry=item.entry, stop_loss=item.stop_loss, take_profit=item.take_profit_1, notes="Added from active signal", status="OPEN", take_profit_2=item.take_profit_2, take_profit_3=item.take_profit_3))
                 text = "✅ Latest active signal added to the journal." if language == "en" else "✅ آخرین سیگنال معتبر در ژورنال ثبت شد."
         journal_text = text + "\n\n" + format_journal(user.id, language=language) + _journal_summary(user.id, language)
         keyboard = _journal_keyboard(user.id, language)
