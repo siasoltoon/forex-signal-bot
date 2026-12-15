@@ -86,7 +86,8 @@ def list_entries(user_id: int, limit: int = 10) -> list[JournalEntry]:
 def journal_entry_token(user_id: int, entry: JournalEntry | dict[str, Any]) -> str:
     """Return a short stable identity token for a Telegram close action."""
     values = asdict(entry) if isinstance(entry, JournalEntry) else entry
-    identity = "|".join(str(values.get(key, "")) for key in (
+    defaults = {"take_profit_2": None, "take_profit_3": None, "created_at": ""}
+    identity = "|".join(str(values.get(key, defaults.get(key, ""))) for key in (
         "symbol", "side", "entry", "stop_loss", "take_profit", "take_profit_2", "take_profit_3", "created_at"
     ))
     return hashlib.sha256(f"{user_id}|{identity}".encode("utf-8")).hexdigest()[:10]
