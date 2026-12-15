@@ -210,7 +210,7 @@ async def menu_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         return
     if data == "coach":
         if not state or not user: return
-        await query.edit_message_text("⏳ Building AI coach explanation..." if language == "en" else "⏳ در حال ساخت توضیح مربی...")
+        await query.edit_message_text("⏳ Preparing coach explanation..." if language == "en" else "⏳ در حال آماده‌سازی توضیح مربی تحلیل...")
         try:
             report = await _run_signal_report(state, get_market_data_service(context.application)); await query.edit_message_text(
                 await explain_report_async(
