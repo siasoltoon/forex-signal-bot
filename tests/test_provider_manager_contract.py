@@ -204,3 +204,51 @@ async def test_manager_skips_provider_when_declared_symbol_capability_does_not_m
     fallback.get_candles.assert_awaited_once()
     assert manager.last_failures[0].error_type == "UnsupportedSymbol"
     assert manager.last_failures[0].attempt == 0
+
+
+@pytest.mark.asyncio
+async def test_provider_health_status_tracks_failover_and_success_without_raw_errors():
+    first = FakeProvider("first", error=TimeoutError("secret-token=do-not-expose"))
+    second = FakeProvider("second", [candle(2)])
+    manager = ProviderManager(
+        providers=[first, second],
+        retries=0,
+        retry_delay=0,
+        cooldown_seconds=0,
+    )
+
+    await manager.get_candles("EURUSD", "15m", limit=1)
+    health = manager.status()["health"]
+
+    assert health["first"]["state"] == "DEGRADED"
+    assert health["first"]["total_failures"] == 1
+    assert health["first"]["consecutive_failures"] == 1
+    assert health["first"]["last_error_type"] == "TimeoutError"
+    assert "secret-token" not in str(health["first"])
+    assert health["second"]["state"] == "HEALTHY"
+    assert health["second"]["total_successes"] == 1
+    assert health["second"]["consecutive_failures"] == 0
+
+
+@pytest.mark.asyncio
+async def test_provider_health_recovers_after_a_successful_request():
+    provider = FakeProvider("primary", error=ConnectionError("offline"))
+    fallback = FakeProvider("fallback", [candle(2)])
+    manager = ProviderManager(
+        providers=[provider, fallback],
+        retries=0,
+        retry_delay=0,
+        cooldown_seconds=0,
+    )
+    await manager.get_candles("EURUSD", "15m", limit=1)
+    provider.get_candles.side_effect = None
+    provider.get_candles.return_value = [candle(3)]
+
+    await manager.get_candles("EURUSD", "15m", limit=1)
+
+    health = manager.status()["health"]["primary"]
+    assert health["state"] == "HEALTHY"
+    assert health["consecutive_failures"] == 0
+    assert health["total_failures"] == 1
+    assert health["total_successes"] == 1
+    assert health["last_error_type"] is None
