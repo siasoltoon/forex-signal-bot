@@ -178,3 +178,12 @@ def test_coach_detects_missing_stops_and_recurring_stop_losses():
     assert "بدون حد ضرر" in rendered
     assert "معامله با حد ضرر بسته شده" in rendered
     assert "پیشنهاد بهبود" in rendered
+
+
+def test_deterministic_coach_localizes_english_users():
+    rendered = explain_report(_report(), language="en")
+
+    assert "Analysis Coach" in rendered
+    assert "Recommended action" in rendered
+    assert "Wait for stronger timeframe alignment" in rendered
+    assert "مربی تحلیل" not in rendered
