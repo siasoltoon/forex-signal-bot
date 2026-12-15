@@ -4,7 +4,7 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
 from ..state import update_menu, get_user_state
 from ..scanner import scan_market, format_scan, get_scanner_provider_manager
-from ..journal import format_journal, add_entry, close_entry, list_entries, journal_stats, export_entries, JournalEntry
+from ..journal import format_journal, add_entry, close_entry, journal_entry_token, list_entries, journal_stats, export_entries, JournalEntry
 from ..coach import explain_report_async
 from ..tracker import list_tracking, stop_tracking
 from ..i18n import t
@@ -121,9 +121,9 @@ def _parse_journal_close_callback(data: str) -> tuple[int, str] | None:
     if not data.startswith("journal_close:"):
         return None
     parts = data.split(":")
-    if len(parts) != 3 or not parts[1].isdigit() or parts[2] not in {"TP", "SL", "MANUAL"}:
+    if len(parts) != 4 or not parts[1].isdigit() or len(parts[2]) != 10 or parts[3] not in {"TP", "SL", "MANUAL"}:
         return None
-    return int(parts[1]), parts[2]
+    return int(parts[1]), parts[2], parts[3]
 
 
 def _journal_keyboard(user_id: int, language: str) -> InlineKeyboardMarkup:
@@ -135,11 +135,11 @@ def _journal_keyboard(user_id: int, language: str) -> InlineKeyboardMarkup:
         label = f"{entry.symbol}/{entry.side}"
         buttons.append([
             InlineKeyboardButton(("🎯 TP " if language == "en" else "🎯 حد سود ") + label,
-                                 callback_data=f"journal_close:{index}:TP"),
+                                 callback_data=f"journal_close:{index}:{journal_entry_token(user_id, entry)}:TP"),
             InlineKeyboardButton(("🛑 SL " if language == "en" else "🛑 حد ضرر ") + label,
-                                 callback_data=f"journal_close:{index}:SL"),
+                                 callback_data=f"journal_close:{index}:{journal_entry_token(user_id, entry)}:SL"),
             InlineKeyboardButton(("✖ Close " if language == "en" else "✖ بستن ") + label,
-                                 callback_data=f"journal_close:{index}:MANUAL"),
+                                 callback_data=f"journal_close:{index}:{journal_entry_token(user_id, entry)}:MANUAL"),
         ])
     buttons.append([InlineKeyboardButton(t(language, "back"), callback_data="home")])
     return InlineKeyboardMarkup(buttons)
@@ -264,9 +264,9 @@ async def menu_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         if not user or parsed_journal_close is None:
             await query.edit_message_text("❌ Invalid journal action." if language == "en" else "❌ درخواست ژورنال نامعتبر است.")
             return
-        index, result = parsed_journal_close
+        index, expected_token, result = parsed_journal_close
         try:
-            close_entry(user.id, index, result)
+            close_entry(user.id, index, result, expected_token=expected_token)
         except (IndexError, ValueError):
             await query.edit_message_text("ℹ️ This entry is no longer open." if language == "en" else "ℹ️ این معامله قبلاً بسته شده یا دیگر وجود ندارد.")
             return
