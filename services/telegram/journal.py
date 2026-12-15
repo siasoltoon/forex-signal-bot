@@ -141,12 +141,19 @@ def format_journal(user_id: int, limit: int = 10) -> str:
         side = html.escape(entry.side, quote=False)
         result = html.escape(str(entry.result or entry.status), quote=False)
         pnl = "—" if entry.pnl is None else f"{entry.pnl:+.5f}"
-        lines.append(
-            f"{number}. <b>{symbol}</b> {side} | "
-            f"ورود {entry.entry if entry.entry is not None else '—'} | "
-            f"SL {entry.stop_loss if entry.stop_loss is not None else '—'} | "
-            f"TP {entry.take_profit if entry.take_profit is not None else '—'} | {result} | P/L {pnl}"
-        )
+        if language == "en":
+            lines.append(
+                f"{number}. <b>{symbol}</b> {side} | Entry {entry.entry if entry.entry is not None else '—'} | "
+                f"SL {entry.stop_loss if entry.stop_loss is not None else '—'} | "
+                f"TP {entry.take_profit if entry.take_profit is not None else '—'} | {result} | P/L {pnl}"
+            )
+        else:
+            lines.append(
+                f"{number}. <b>{symbol}</b> {side} | "
+                f"ورود {entry.entry if entry.entry is not None else '—'} | "
+                f"SL {entry.stop_loss if entry.stop_loss is not None else '—'} | "
+                f"TP {entry.take_profit if entry.take_profit is not None else '—'} | {result} | P/L {pnl}"
+            )
     return "\n".join(lines)
 
 
