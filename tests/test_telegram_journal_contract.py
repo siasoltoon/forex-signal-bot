@@ -201,3 +201,16 @@ def test_journal_formatter_supports_english_and_realized_pnl(tmp_path, monkeypat
     assert "Trading Journal" in english
     assert "P/L" in english
     assert "ژورنال معاملات" in persian
+
+
+def test_close_entry_rejects_stale_display_token(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(journal_module, "_STORE", JournalStore(str(tmp_path / "journal.json")))
+    first = journal_module.add_entry(23, _entry("EURUSD"))
+    token = journal_module.journal_entry_token(23, first)
+    journal_module.add_entry(23, _entry("GBPUSD"))
+
+    with pytest.raises(ValueError, match="entry changed"):
+        journal_module.close_entry(23, 0, "TP", expected_token=token)
+
+    assert journal_module.list_entries(23)[0].symbol == "GBPUSD"
+    assert journal_module.list_entries(23)[0].status == "OPEN"
