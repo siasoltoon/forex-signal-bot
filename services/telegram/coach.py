@@ -115,7 +115,7 @@ async def explain_report_async(
         journal_snapshot = [
             {
                 key: entry.get(key)
-                for key in ("symbol", "side", "entry", "stop_loss", "take_profit", "status", "result", "exit_price", "pnl", "closed_at")
+                for key in ("symbol", "side", "entry", "stop_loss", "take_profit", "take_profit_2", "take_profit_3", "status", "result", "exit_price", "pnl", "closed_at")
                 if key in entry
             }
             for entry in (journal_entries or [])[:20]
