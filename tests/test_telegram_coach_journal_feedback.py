@@ -162,3 +162,19 @@ def test_async_coach_preserves_deterministic_feedback_when_ai_configuration_is_i
 
     assert "Wait" in rendered
     assert "AI configuration is invalid" in rendered
+
+
+def test_coach_detects_missing_stops_and_recurring_stop_losses():
+    journal = [
+        {"status": "OPEN", "stop_loss": None, "pnl": None},
+        {"status": "CLOSED", "result": "SL", "pnl": -0.01},
+        {"status": "CLOSED", "result": "SL", "pnl": -0.02},
+        {"status": "CLOSED", "result": "SL", "pnl": -0.03},
+        {"status": "CLOSED", "result": "TP", "pnl": 0.02},
+    ]
+
+    rendered = explain_report(_report(), journal_entries=journal)
+
+    assert "بدون حد ضرر" in rendered
+    assert "معامله با حد ضرر بسته شده" in rendered
+    assert "پیشنهاد بهبود" in rendered
