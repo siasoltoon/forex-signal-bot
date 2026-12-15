@@ -200,3 +200,29 @@ def test_track_report_records_creation_event(monkeypatch):
     assert item.events
     assert item.events[0]["type"] == "CREATED"
     assert item.reached_targets == []
+
+
+def test_refresh_tracking_preserves_partial_target_state_without_repeating_events(monkeypatch) -> None:
+    _patch_stable_buy_analysis(monkeypatch)
+    item = track_report(1, "EURUSD", "M15", Report("BUY"))
+    notifications: list[str] = []
+
+    asyncio.run(
+        refresh_tracking(
+            item,
+            lambda message: collect_notification(notifications, message),
+            FakeMarketData([Candle(high=106.0, low=99.0, close=105.5)]),
+        )
+    )
+    result = asyncio.run(
+        refresh_tracking(
+            item,
+            lambda message: collect_notification(notifications, message),
+            FakeMarketData([Candle(high=108.0, low=106.0, close=107.0)]),
+        )
+    )
+
+    assert result.status == "PARTIAL_TARGET"
+    assert result.reached_targets == ["TP1"]
+    assert len(notifications) == 1
+    assert list_tracking(1) == [item]
