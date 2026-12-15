@@ -252,3 +252,16 @@ async def test_provider_health_recovers_after_a_successful_request():
     assert health["total_failures"] == 1
     assert health["total_successes"] == 1
     assert health["last_error_type"] is None
+
+
+def test_manager_reads_request_timeout_from_environment(monkeypatch):
+    monkeypatch.setenv("PROVIDER_REQUEST_TIMEOUT_SECONDS", "4.5")
+    manager = ProviderManager(providers=[FakeProvider("first", [candle(1)])])
+    assert manager.request_timeout_seconds == 4.5
+    assert manager.status()["request_timeout_seconds"] == 4.5
+
+
+def test_manager_rejects_invalid_environment_request_timeout(monkeypatch):
+    monkeypatch.setenv("PROVIDER_REQUEST_TIMEOUT_SECONDS", "not-a-number")
+    with pytest.raises(ValueError, match="PROVIDER_REQUEST_TIMEOUT_SECONDS must be numeric"):
+        ProviderManager(providers=[FakeProvider("first", [candle(1)])])
