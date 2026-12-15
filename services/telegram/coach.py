@@ -86,7 +86,16 @@ async def explain_report_async(
 ) -> str:
     """Use optional AI to enrich deterministic coaching without changing the signal."""
     deterministic = explain_report(report, journal_entries=journal_entries)
-    active_settings = settings or Settings.load()
+    try:
+        active_settings = settings or Settings.load()
+    except Exception:
+        logger.exception("AI coach configuration is invalid; deterministic coaching will be used.")
+        fallback = (
+            "⚠️ پیکربندی AI معتبر نیست؛ توضیح قطعی تحلیل نمایش داده شده است."
+            if language == "fa"
+            else "⚠️ AI configuration is invalid; deterministic analysis feedback is shown."
+        )
+        return deterministic + "\\n\\n" + fallback
     if not active_settings.ai_enabled or not active_settings.ai_api_key:
         return deterministic
 
