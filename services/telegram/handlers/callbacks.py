@@ -4,7 +4,7 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
 from ..state import update_menu, get_user_state
 from ..scanner import scan_market, format_scan, get_scanner_provider_manager
-from ..journal import format_journal, add_entry, JournalEntry
+from ..journal import format_journal, add_entry, close_entry, list_entries, journal_stats, JournalEntry
 from ..coach import explain_report
 from ..tracker import list_tracking, stop_tracking
 from ..i18n import t
@@ -117,6 +117,53 @@ def _parse_tracking_callback(data: str) -> tuple[str, str] | None:
     return parts[1], parts[2]
 
 
+def _parse_journal_close_callback(data: str) -> tuple[int, str] | None:
+    if not data.startswith("journal_close:"):
+        return None
+    parts = data.split(":")
+    if len(parts) != 3 or not parts[1].isdigit() or parts[2] not in {"TP", "SL", "MANUAL"}:
+        return None
+    return int(parts[1]), parts[2]
+
+
+def _journal_keyboard(user_id: int, language: str) -> InlineKeyboardMarkup:
+    entries = list_entries(user_id, limit=10)
+    buttons = []
+    for index, entry in enumerate(entries):
+        if entry.status.upper() != "OPEN":
+            continue
+        label = f"{entry.symbol}/{entry.side}"
+        buttons.append([
+            InlineKeyboardButton(("🎯 TP " if language == "en" else "🎯 حد سود ") + label,
+                                 callback_data=f"journal_close:{index}:TP"),
+            InlineKeyboardButton(("🛑 SL " if language == "en" else "🛑 حد ضرر ") + label,
+                                 callback_data=f"journal_close:{index}:SL"),
+            InlineKeyboardButton(("✖ Close " if language == "en" else "✖ بستن ") + label,
+                                 callback_data=f"journal_close:{index}:MANUAL"),
+        ])
+    buttons.append([InlineKeyboardButton(t(language, "back"), callback_data="home")])
+    return InlineKeyboardMarkup(buttons)
+
+
+def _journal_summary(user_id: int, language: str) -> str:
+    stats = journal_stats(user_id)
+    if language == "en":
+        return (
+            f"\n\n📊 <b>Performance</b>\n"
+            f"Open: {stats['open']} | Closed: {stats['closed']}\n"
+            f"Wins: {stats['wins']} | Losses: {stats['losses']} | "
+            f"Win rate: {stats['win_rate']:.1f}%\n"
+            f"Realized price movement: {stats['realized_points']:+.5f}"
+        )
+    return (
+        f"\n\n📊 <b>عملکرد ژورنال</b>\n"
+        f"باز: {stats['open']} | بسته: {stats['closed']}\n"
+        f"سودده: {stats['wins']} | زیان‌ده: {stats['losses']} | "
+        f"نرخ برد: {stats['win_rate']:.1f}%\n"
+        f"مجموع حرکت قیمت تحقق‌یافته: {stats['realized_points']:+.5f}"
+    )
+
+
 async def _run_signal_report(state, market_data):
     symbol = state.settings.get("market_symbol", "EURUSD"); timeframe = state.settings.get("timeframe", "M15")
     candles = await market_data.get_candles_list(symbol, timeframe, 300)
@@ -139,7 +186,7 @@ async def menu_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
     await query.answer()
     data = query.data or "home"
     profile_callback = data.startswith("profile_") or data == "settings_profiles"
-    if data not in ALLOWED_CALLBACKS and not data.startswith("signal_untrack:") and not profile_callback:
+    if data not in ALLOWED_CALLBACKS and not data.startswith("signal_untrack:") and not data.startswith("journal_close:") and not profile_callback:
         await query.edit_message_text("❌ درخواست نامعتبر است." if update.effective_user and get_user_state(update.effective_user.id).language == "fa" else "❌ Invalid request.")
         return
     user = update.effective_user; state = get_user_state(user.id) if user else None
@@ -172,17 +219,38 @@ async def menu_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
     if data == "journal":
         if not user: return
         add_label = "➕ Add latest signal" if language == "en" else "➕ ثبت آخرین سیگنال معتبر"
-        await query.edit_message_text(format_journal(user.id), parse_mode="HTML", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(add_label, callback_data="journal_add")], [InlineKeyboardButton(t(language, "back"), callback_data="home")]])); return
+        journal_text = format_journal(user.id) + _journal_summary(user.id, language)
+        keyboard = _journal_keyboard(user.id, language)
+        keyboard.inline_keyboard.insert(0, [InlineKeyboardButton(add_label, callback_data="journal_add")])
+        await query.edit_message_text(journal_text, parse_mode="HTML", reply_markup=keyboard)
+        return
     if data == "journal_add":
         if not user: return
         active = list_tracking(user.id)
         if not active:
             text = "ℹ️ No valid active signal is available to add to the journal." if language == "en" else "ℹ️ هیچ سیگنال معتبر و فعالی برای ثبت در ژورنال وجود ندارد."
         else:
-            item = active[0]
+            item = max(active, key=lambda tracked: tracked.updated_at or "")
             add_entry(user.id, JournalEntry(symbol=item.symbol, side=item.signal, entry=item.entry, stop_loss=item.stop_loss, take_profit=item.take_profit_1, notes="Added from active signal", status="OPEN"))
             text = "✅ Latest active signal added to the journal." if language == "en" else "✅ آخرین سیگنال معتبر در ژورنال ثبت شد."
-        await query.edit_message_text(text + "\n\n" + format_journal(user.id), parse_mode="HTML", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(language, "back"), callback_data="home")]])); return
+        journal_text = text + "\n\n" + format_journal(user.id) + _journal_summary(user.id, language)
+        keyboard = _journal_keyboard(user.id, language)
+        await query.edit_message_text(journal_text, parse_mode="HTML", reply_markup=keyboard)
+        return
+    parsed_journal_close = _parse_journal_close_callback(data)
+    if data.startswith("journal_close:"):
+        if not user or parsed_journal_close is None:
+            await query.edit_message_text("❌ Invalid journal action." if language == "en" else "❌ درخواست ژورنال نامعتبر است.")
+            return
+        index, result = parsed_journal_close
+        try:
+            close_entry(user.id, index, result)
+        except (IndexError, ValueError):
+            await query.edit_message_text("ℹ️ This entry is no longer open." if language == "en" else "ℹ️ این معامله قبلاً بسته شده یا دیگر وجود ندارد.")
+            return
+        journal_text = format_journal(user.id) + _journal_summary(user.id, language)
+        await query.edit_message_text(journal_text, parse_mode="HTML", reply_markup=_journal_keyboard(user.id, language))
+        return
     if data == "signal_track":
         if not user: return
         active = list_tracking(user.id)
