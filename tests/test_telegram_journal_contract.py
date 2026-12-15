@@ -254,3 +254,6 @@ def test_legacy_journal_records_default_missing_secondary_targets(tmp_path, monk
     restored = journal_module.list_entries(25)[0]
     assert restored.take_profit_2 is None
     assert restored.take_profit_3 is None
+    token = journal_module.journal_entry_token(25, restored)
+    closed = journal_module.close_entry(25, 0, "MANUAL", expected_token=token)
+    assert closed.status == "CLOSED"
