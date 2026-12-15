@@ -151,7 +151,7 @@ async def explain_report_async(
     orchestrator: Any | None = None,
 ) -> str:
     """Use optional AI to enrich deterministic coaching without changing the signal."""
-    deterministic = explain_report(report, journal_entries=journal_entries)
+    deterministic = explain_report(report, journal_entries=journal_entries, language=language)
     try:
         active_settings = settings or Settings.load()
     except Exception:
