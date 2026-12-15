@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
 import html
+import math
 from typing import Any
 
 from .journal_store import JournalStore, JournalStoreError
@@ -45,7 +46,7 @@ def _to_entry(item: dict) -> JournalEntry:
     normalized.setdefault("closed_at", "")
     if not isinstance(normalized["symbol"], str) or not isinstance(normalized["side"], str):
         raise JournalStoreError("invalid journal entry structure")
-    if any(value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))) for value in (normalized["entry"], normalized["stop_loss"], normalized["take_profit"], normalized["exit_price"], normalized["pnl"])):
+    if any(value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value))) for value in (normalized["entry"], normalized["stop_loss"], normalized["take_profit"], normalized["exit_price"], normalized["pnl"])):
         raise JournalStoreError("invalid journal entry structure")
     if not isinstance(normalized["notes"], str) or not isinstance(normalized["status"], str):
         raise JournalStoreError("invalid journal entry structure")
@@ -82,7 +83,7 @@ def close_entry(user_id: int, index: int, result: str, exit_price: float | None 
     if normalized_result not in {"TP", "TP1", "TP2", "TP3", "SL", "MANUAL"}:
         raise ValueError("result must be TP, TP1, TP2, TP3, SL, or MANUAL")
     if exit_price is not None and (
-        isinstance(exit_price, bool) or not isinstance(exit_price, (int, float))
+        isinstance(exit_price, bool) or not isinstance(exit_price, (int, float)) or not math.isfinite(float(exit_price))
     ):
         raise TypeError("exit_price must be a number or None")
 
