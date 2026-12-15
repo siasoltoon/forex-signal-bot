@@ -19,10 +19,13 @@ class JournalEntry:
     status: str = "OPEN"
     result: str | None = None
     created_at: str = ""
+    exit_price: float | None = None
+    pnl: float | None = None
+    closed_at: str = ""
 
 
 _STORE = JournalStore()
-_ENTRY_FIELDS = {"symbol", "side", "entry", "stop_loss", "take_profit", "notes", "status", "result", "created_at"}
+_ENTRY_FIELDS = {"symbol", "side", "entry", "stop_loss", "take_profit", "notes", "status", "result", "created_at", "exit_price", "pnl", "closed_at"}
 _REQUIRED_ENTRY_FIELDS = {"symbol", "side", "entry", "stop_loss", "take_profit"}
 
 
@@ -37,15 +40,18 @@ def _to_entry(item: dict) -> JournalEntry:
     normalized.setdefault("status", "OPEN")
     normalized.setdefault("result", None)
     normalized.setdefault("created_at", "")
+    normalized.setdefault("exit_price", None)
+    normalized.setdefault("pnl", None)
+    normalized.setdefault("closed_at", "")
     if not isinstance(normalized["symbol"], str) or not isinstance(normalized["side"], str):
         raise JournalStoreError("invalid journal entry structure")
-    if any(value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))) for value in (normalized["entry"], normalized["stop_loss"], normalized["take_profit"])):
+    if any(value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))) for value in (normalized["entry"], normalized["stop_loss"], normalized["take_profit"], normalized["exit_price"], normalized["pnl"])):
         raise JournalStoreError("invalid journal entry structure")
     if not isinstance(normalized["notes"], str) or not isinstance(normalized["status"], str):
         raise JournalStoreError("invalid journal entry structure")
     if normalized["result"] is not None and not isinstance(normalized["result"], str):
         raise JournalStoreError("invalid journal entry structure")
-    if not isinstance(normalized["created_at"], str):
+    if not isinstance(normalized["created_at"], str) or not isinstance(normalized["closed_at"], str):
         raise JournalStoreError("invalid journal entry structure")
     return JournalEntry(**normalized)
 
@@ -70,13 +76,59 @@ def list_entries(user_id: int, limit: int = 10) -> list[JournalEntry]:
     return list(reversed(entries))[:limit]
 
 
-def close_entry(user_id: int, index: int, result: str) -> JournalEntry:
+def close_entry(user_id: int, index: int, result: str, exit_price: float | None = None) -> JournalEntry:
+    """Close the newest-first entry selected in the Telegram journal."""
+    normalized_result = str(result).strip().upper()
+    if normalized_result not in {"TP", "TP1", "TP2", "TP3", "SL", "MANUAL"}:
+        raise ValueError("result must be TP, TP1, TP2, TP3, SL, or MANUAL")
+    if exit_price is not None and (
+        isinstance(exit_price, bool) or not isinstance(exit_price, (int, float))
+    ):
+        raise TypeError("exit_price must be a number or None")
+
     def _close(item: dict) -> dict:
+        if str(item.get("status", "OPEN")).upper() != "OPEN":
+            raise ValueError("journal entry is already closed")
+        resolved_exit = exit_price
+        if resolved_exit is None and normalized_result.startswith("TP"):
+            resolved_exit = item.get("take_profit")
+        elif resolved_exit is None and normalized_result == "SL":
+            resolved_exit = item.get("stop_loss")
+        entry = item.get("entry")
+        side = str(item.get("side", "")).upper()
+        pnl = None
+        if resolved_exit is not None and entry is not None:
+            pnl = float(resolved_exit) - float(entry)
+            if side in {"SELL", "STRONG_SELL"}:
+                pnl = -pnl
         item["status"] = "CLOSED"
-        item["result"] = result
+        item["result"] = normalized_result
+        item["exit_price"] = resolved_exit
+        item["pnl"] = pnl
+        item["closed_at"] = datetime.now(timezone.utc).isoformat()
         return item
-    item = _STORE.update_at(user_id, index, _close)
-    return _to_entry(item)
+
+    return _to_entry(_STORE.update_newest_at(user_id, index, _close))
+
+
+def journal_stats(user_id: int) -> dict[str, int | float]:
+    entries = list_entries(user_id, limit=1000)
+    closed = [entry for entry in entries if entry.status.upper() == "CLOSED"]
+    measured = [entry for entry in closed if entry.pnl is not None]
+    wins = sum(1 for entry in measured if entry.pnl > 0)
+    losses = sum(1 for entry in measured if entry.pnl < 0)
+    breakeven = sum(1 for entry in measured if entry.pnl == 0)
+    return {
+        "total": len(entries),
+        "open": sum(1 for entry in entries if entry.status.upper() == "OPEN"),
+        "closed": len(closed),
+        "measured": len(measured),
+        "wins": wins,
+        "losses": losses,
+        "breakeven": breakeven,
+        "win_rate": round((wins / len(measured)) * 100, 2) if measured else 0.0,
+        "realized_points": round(sum(float(entry.pnl) for entry in measured), 8),
+    }
 
 
 def format_journal(user_id: int, limit: int = 10) -> str:
@@ -88,17 +140,18 @@ def format_journal(user_id: int, limit: int = 10) -> str:
         symbol = html.escape(entry.symbol, quote=False)
         side = html.escape(entry.side, quote=False)
         result = html.escape(str(entry.result or entry.status), quote=False)
+        pnl = "—" if entry.pnl is None else f"{entry.pnl:+.5f}"
         lines.append(
             f"{number}. <b>{symbol}</b> {side} | "
             f"ورود {entry.entry if entry.entry is not None else '—'} | "
             f"SL {entry.stop_loss if entry.stop_loss is not None else '—'} | "
-            f"TP {entry.take_profit if entry.take_profit is not None else '—'} | {result}"
+            f"TP {entry.take_profit if entry.take_profit is not None else '—'} | {result} | P/L {pnl}"
         )
     return "\n".join(lines)
 
 
 def export_entries(user_id: int) -> list[dict[str, Any]]:
-    return [asdict(entry) for entry in _load(user_id)]
+    return [asdict(entry) for entry in list_entries(user_id, limit=1000)]
 
 
-__all__ = ["JournalEntry", "add_entry", "list_entries", "close_entry", "format_journal", "export_entries"]
+__all__ = ["JournalEntry", "add_entry", "list_entries", "close_entry", "journal_stats", "format_journal", "export_entries"]
