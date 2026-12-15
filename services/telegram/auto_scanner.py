@@ -13,6 +13,7 @@ from services.telegram.access import _allowed_user_ids
 from services.telegram.handlers.signal import _format_signal
 from services.telegram.auto_scan_state import AutoScannerStateStore
 from analysis.multi_timeframe_engine import MultiTimeframeAnalysisEngine
+from analysis.market_aware_engine import collect_macro_risk_context
 from profiles import get_profile, build_execution_context
 from core.logger import setup_logger
 
@@ -42,6 +43,7 @@ class ScanOutcome:
     CONFLICT_REJECTED = "conflict_rejected"
     FRESHNESS_REJECTED = "freshness_rejected"
     PORTFOLIO_RISK_REJECTED = "portfolio_risk_rejected"
+    MACRO_RISK_REJECTED = "macro_risk_rejected"
     VALIDATED_SENT = "validated_sent"
     VALIDATED_NO_RECIPIENT = "validated_no_recipient"
     VALIDATED_DELIVERY_PENDING = "validated_delivery_pending"
@@ -268,6 +270,8 @@ class ContinuousMarketScanner:
         if not diagnostics:
             return ScanOutcome.VALIDATION_FAILED
         joined = "|".join(diagnostics)
+        if any(item.startswith("macro_risk=") for item in diagnostics):
+            return ScanOutcome.MACRO_RISK_REJECTED
         if any(item.startswith("role_context=") for item in diagnostics):
             return ScanOutcome.HTF_ALIGNMENT_REJECTED
         if any(item.startswith("execution_trigger=") for item in diagnostics):
@@ -290,7 +294,7 @@ class ContinuousMarketScanner:
             return ScanOutcome.PORTFOLIO_RISK_REJECTED
         return ScanOutcome.VALIDATION_FAILED
 
-    async def _scan_symbol(self, bot, market_data, symbol: str, *, style_ids: tuple[str, ...], recipient_ids: tuple[int, ...], profile_id: str) -> str:
+    async def _scan_symbol(self, bot, market_data, symbol: str, *, style_ids: tuple[str, ...], recipient_ids: tuple[int, ...], profile_id: str, macro_risk: dict[str, object] | None = None) -> str:
         try:
             m15 = await self._fetch_timeframe(market_data, symbol, "M15", force=True)
             latest = m15[-1].timestamp
@@ -302,7 +306,12 @@ class ContinuousMarketScanner:
                 return ScanOutcome.ALREADY_PROCESSED
 
             context = await self._context_for_symbol(market_data, symbol, m15)
-            decision, diagnostics = self._engine.analyze_with_diagnostics(context, symbol=symbol, style_ids=style_ids)
+            decision, diagnostics = self._engine.analyze_with_diagnostics(
+                context,
+                symbol=symbol,
+                style_ids=style_ids,
+                macro_risk=macro_risk,
+            )
             if decision is None:
                 stage = self._diagnostic_stage(diagnostics)
                 logger.info(
@@ -423,6 +432,10 @@ class ContinuousMarketScanner:
                 logger.info("Automatic scanner skipped: no enabled user profiles are due.")
                 return 0
 
+            macro_risk, macro_warnings = await collect_macro_risk_context()
+            for warning in macro_warnings:
+                logger.warning("Automatic scanner macro-risk degradation: %s", warning)
+
             provider_manager = get_scanner_provider_manager(application)
             market_data = MarketDataService(provider_manager=provider_manager)
             semaphore = asyncio.Semaphore(4)
@@ -446,6 +459,7 @@ class ContinuousMarketScanner:
                         style_ids=style_ids,
                         recipient_ids=recipient_ids,
                         profile_id=profile_id,
+                        macro_risk=macro_risk,
                     )
 
             grouped_results: list[str] = []
@@ -488,7 +502,7 @@ class ContinuousMarketScanner:
                 "m15_no_trade=%d m15_neutral=%d m15_directional=%d "
                 "directional_alignment_rejected=%d htf_alignment_rejected=%d "
                 "execution_wait=%d setup_quality_rejected=%d confidence_rejected=%d rr_rejected=%d "
-                "conflict_rejected=%d freshness_rejected=%d portfolio_risk_rejected=%d "
+                "conflict_rejected=%d freshness_rejected=%d portfolio_risk_rejected=%d macro_risk_rejected=%d "
                 "validated_sent=%d validated_no_recipient=%d validated_delivery_pending=%d validation_failed=%d",
                 len(symbols),
                 summary.get(ScanOutcome.DATA_FAILED, 0),
@@ -505,6 +519,7 @@ class ContinuousMarketScanner:
                 summary.get(ScanOutcome.CONFLICT_REJECTED, 0),
                 summary.get(ScanOutcome.FRESHNESS_REJECTED, 0),
                 summary.get(ScanOutcome.PORTFOLIO_RISK_REJECTED, 0),
+                summary.get(ScanOutcome.MACRO_RISK_REJECTED, 0),
                 sent_count,
                 summary.get(ScanOutcome.VALIDATED_NO_RECIPIENT, 0),
                 summary.get(ScanOutcome.VALIDATED_DELIVERY_PENDING, 0),
