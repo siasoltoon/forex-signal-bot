@@ -91,6 +91,15 @@ async def explain_report_async(
         return deterministic
 
     try:
+        journal_snapshot = [
+            {
+                key: entry.get(key)
+                for key in ("symbol", "side", "entry", "stop_loss", "take_profit", "status", "result", "exit_price", "pnl", "closed_at")
+                if key in entry
+            }
+            for entry in (journal_entries or [])[:20]
+            if isinstance(entry, dict)
+        ]
         context = AIContextBuilder().build(
             symbol=report.symbol,
             timeframe=report.timeframe,
@@ -110,7 +119,7 @@ async def explain_report_async(
                 "warnings": list(report.warnings[:10]),
                 "macro_risk_level": report.macro_risk_level,
                 "macro_events": list(report.macro_events[:10]),
-                "journal_entries": list((journal_entries or [])[:20]),
+                "journal_entries": journal_snapshot,
             },
             metadata={
                 "response_language": "Persian" if language == "fa" else "English",
