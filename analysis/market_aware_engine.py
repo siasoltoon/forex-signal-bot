@@ -40,9 +40,15 @@ def _collect_macro_risk(engine: MacroRiskEngine) -> tuple[dict[str, object], lis
     with _MACRO_RISK_LOCK:
         result = engine.collect_and_assess(series_ids=series_ids)
     provider_status = str(result.get("provider_status", "NO_DATA")).upper()
+    diagnostics = result.get("provider_diagnostics", [])
+    provider_degraded = provider_status == "EXTERNAL_DEPENDENCY" or any(
+        isinstance(item, dict)
+        and str(item.get("status", "")).upper() in {"EXTERNAL_DEPENDENCY", "DEGRADED"}
+        for item in diagnostics
+    )
     risk_level = str(result.get("risk_level", "NORMAL")).upper()
     warnings: list[str] = []
-    if provider_status == "EXTERNAL_DEPENDENCY":
+    if provider_degraded:
         # A configured but unavailable macro feed must not silently permit a
         # fresh executable setup. ELEVATED is mapped to WAIT by DecisionEngine.
         risk_level = "ELEVATED"
