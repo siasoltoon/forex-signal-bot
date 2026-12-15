@@ -41,6 +41,8 @@ def _to_entry(item: dict) -> JournalEntry:
     if not _REQUIRED_ENTRY_FIELDS.issubset(item) or set(item) - _ENTRY_FIELDS:
         raise JournalStoreError("invalid journal entry structure")
     normalized = dict(item)
+    normalized.setdefault("take_profit_2", None)
+    normalized.setdefault("take_profit_3", None)
     normalized.setdefault("notes", "")
     normalized.setdefault("status", "OPEN")
     normalized.setdefault("result", None)
