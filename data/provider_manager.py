@@ -34,13 +34,16 @@ class ProviderManager:
     DEFAULT_PROVIDERS: tuple[str, ...] = ("oanda", "finnhub", "alphavantage", "binance", "twelvedata")
     DEFAULT_RETRIES = 2
 
-    def __init__(self, providers: Iterable[ProviderReference] | None = None, *, retries: int = DEFAULT_RETRIES, retry_delay: float = 0.5, cooldown_seconds: float = 30.0) -> None:
+    def __init__(self, providers: Iterable[ProviderReference] | None = None, *, retries: int = DEFAULT_RETRIES, retry_delay: float = 0.5, cooldown_seconds: float = 30.0, request_timeout_seconds: float = 15.0) -> None:
         raw_providers = list(self.DEFAULT_PROVIDERS if providers is None else providers)
         if not raw_providers:
             raise ValueError("At least one provider must be configured.")
         self.retries = self._validate_non_negative_int(retries, "retries")
         self.retry_delay = self._validate_non_negative_number(retry_delay, "retry_delay")
         self.cooldown_seconds = self._validate_non_negative_number(cooldown_seconds, "cooldown_seconds")
+        self.request_timeout_seconds = self._validate_non_negative_number(request_timeout_seconds, "request_timeout_seconds")
+        if self.request_timeout_seconds <= 0:
+            raise ValueError("request_timeout_seconds must be greater than zero.")
         self._providers: tuple[str, ...]
         self._provider_instances: dict[str, MarketDataProvider] = {}
         self._provider_objects: dict[str, MarketDataProvider] = {}
@@ -176,7 +179,10 @@ class ProviderManager:
         last_error: Exception | None = None
         for attempt in range(1, self.retries + 2):
             try:
-                candles = await provider.get_candles(symbol=symbol, timeframe=timeframe, limit=limit)
+                candles = await asyncio.wait_for(
+                    provider.get_candles(symbol=symbol, timeframe=timeframe, limit=limit),
+                    timeout=self.request_timeout_seconds,
+                )
                 validated = self._validate_result(provider_name, candles, symbol, timeframe)
                 if not validated:
                     raise ApplicationError("Provider returned no candles.", {"provider": provider_name, "symbol": symbol, "timeframe": timeframe})
@@ -304,7 +310,7 @@ class ProviderManager:
 
     def status(self) -> dict[str, object]:
         now = time.monotonic()
-        return {"providers": list(self._providers), "cached_instances": list(self._provider_instances.keys()), "injected_instances": list(self._provider_objects.keys()), "cooldowns": {name: max(0.0, expiry - now) for name, expiry in self._cooldowns.items()}, "retries": self.retries, "retry_delay": self.retry_delay, "cooldown_seconds": self.cooldown_seconds}
+        return {"providers": list(self._providers), "cached_instances": list(self._provider_instances.keys()), "injected_instances": list(self._provider_objects.keys()), "cooldowns": {name: max(0.0, expiry - now) for name, expiry in self._cooldowns.items()}, "retries": self.retries, "retry_delay": self.retry_delay, "cooldown_seconds": self.cooldown_seconds, "request_timeout_seconds": self.request_timeout_seconds}
 
 
 __all__ = ["ProviderFailure", "ProviderManager"]
