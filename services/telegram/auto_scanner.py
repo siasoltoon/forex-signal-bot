@@ -11,6 +11,7 @@ from services.telegram.scanner import _configured_scan_symbols, get_scanner_prov
 from services.telegram.state import get_user_state
 from services.telegram.access import _allowed_user_ids
 from services.telegram.handlers.signal import _format_signal
+from services.telegram.tracker import list_tracking, track_report
 from services.telegram.auto_scan_state import AutoScannerStateStore
 from analysis.multi_timeframe_engine import MultiTimeframeAnalysisEngine
 from analysis.market_aware_engine import collect_macro_risk_context
@@ -195,6 +196,37 @@ class ContinuousMarketScanner:
             f"{chat_id}:{profile_id}"
         )
 
+    @staticmethod
+    def _ensure_signal_tracking(user_id: int, decision) -> None:
+        report = decision.setup_report
+        existing = next(
+            (
+                item for item in list_tracking(user_id)
+                if item.symbol == decision.symbol and item.timeframe == decision.setup_timeframe
+            ),
+            None,
+        )
+        desired = (
+            str(report.signal).upper(),
+            report.entry_price,
+            report.stop_loss,
+            report.take_profit_1,
+            report.take_profit_2,
+            report.take_profit_3,
+        )
+        if existing is not None:
+            current = (
+                existing.signal,
+                existing.entry,
+                existing.stop_loss,
+                existing.take_profit_1,
+                existing.take_profit_2,
+                existing.take_profit_3,
+            )
+            if current == desired:
+                return
+        track_report(user_id, decision.symbol, decision.setup_timeframe, report)
+
     async def _notify(
         self,
         bot,
@@ -223,6 +255,10 @@ class ContinuousMarketScanner:
                     profile_id,
                 )
                 if self._state.get(notification_key) == "sent":
+                    try:
+                        self._ensure_signal_tracking(chat_id, decision)
+                    except Exception:
+                        logger.exception("Automatic signal tracking registration failed for chat %s.", chat_id)
                     sent += 1
                     continue
 
@@ -252,6 +288,10 @@ class ContinuousMarketScanner:
                 await bot.send_message(chat_id=chat_id, text=message, parse_mode="HTML")
                 self._state.put(notification_key, "sent")
                 sent += 1
+                try:
+                    self._ensure_signal_tracking(chat_id, decision)
+                except Exception:
+                    logger.exception("Automatic signal tracking registration failed for chat %s.", chat_id)
             except Exception:
                 logger.exception("Automatic signal notification failed for chat %s.", chat_id)
         return sent, eligible
