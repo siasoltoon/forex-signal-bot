@@ -50,12 +50,14 @@ def test_close_entry_updates_selected_entry_without_reordering(tmp_path, monkeyp
     closed = journal_module.close_entry(13, 0, "TP1")
     entries = journal_module.list_entries(13)
 
-    assert closed.symbol == "EURUSD"
+    assert closed.symbol == "GBPUSD"
     assert closed.status == "CLOSED"
     assert closed.result == "TP1"
+    assert closed.exit_price == 105.0
+    assert closed.pnl == 5.0
     assert [entry.symbol for entry in entries] == ["GBPUSD", "EURUSD"]
-    assert entries[1].status == "CLOSED"
-    assert entries[1].result == "TP1"
+    assert entries[0].status == "CLOSED"
+    assert entries[0].result == "TP1"
 
 
 def test_close_entry_rejects_invalid_index(tmp_path, monkeypatch) -> None:
@@ -149,3 +151,53 @@ def test_legacy_entry_without_optional_fields_uses_dataclass_defaults(tmp_path, 
     assert entries[0].status == "OPEN"
     assert entries[0].result is None
     assert entries[0].created_at == ""
+
+
+def test_close_entry_calculates_short_trade_loss_and_updates_newest_first(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(journal_module, "_STORE", JournalStore(str(tmp_path / "journal.json")))
+    journal_module.add_entry(20, JournalEntry(
+        symbol="EURUSD", side="BUY", entry=1.1000, stop_loss=1.0950, take_profit=1.1100
+    ))
+    journal_module.add_entry(20, JournalEntry(
+        symbol="GBPUSD", side="SELL", entry=1.2500, stop_loss=1.2550, take_profit=1.2400
+    ))
+
+    closed = journal_module.close_entry(20, 0, "SL")
+    stats = journal_module.journal_stats(20)
+
+    assert closed.symbol == "GBPUSD"
+    assert closed.exit_price == 1.2550
+    assert closed.pnl == pytest.approx(-0.005)
+    assert stats["open"] == 1
+    assert stats["closed"] == 1
+    assert stats["wins"] == 0
+    assert stats["losses"] == 1
+    assert stats["win_rate"] == 0.0
+
+
+def test_manual_close_without_exit_price_is_not_counted_as_measured_pnl(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(journal_module, "_STORE", JournalStore(str(tmp_path / "journal.json")))
+    journal_module.add_entry(21, _entry("EURUSD"))
+
+    closed = journal_module.close_entry(21, 0, "MANUAL")
+    stats = journal_module.journal_stats(21)
+
+    assert closed.status == "CLOSED"
+    assert closed.exit_price is None
+    assert closed.pnl is None
+    assert stats["closed"] == 1
+    assert stats["measured"] == 0
+    assert stats["win_rate"] == 0.0
+
+
+def test_journal_formatter_supports_english_and_realized_pnl(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(journal_module, "_STORE", JournalStore(str(tmp_path / "journal.json")))
+    journal_module.add_entry(22, _entry("EURUSD"))
+    journal_module.close_entry(22, 0, "TP")
+
+    english = journal_module.format_journal(22, language="en")
+    persian = journal_module.format_journal(22, language="fa")
+
+    assert "Trading Journal" in english
+    assert "P/L" in english
+    assert "ژورنال معاملات" in persian
