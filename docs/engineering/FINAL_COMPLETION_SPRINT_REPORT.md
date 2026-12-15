@@ -32,7 +32,10 @@ This sprint is additive and is based on the current `main` branch. It does not m
 - Store exit price, close timestamp, and realized price movement when an exit price is known.
 - Report wins, losses, measured outcomes, win rate, and aggregate price movement.
 - Prevent duplicate insertion of the same active signal into a user's open journal.
-- Feed recorded journal outcomes into deterministic Trading Coach feedback.
+- Feed recorded journal outcomes into deterministic coach feedback.
+- When `AI_ENABLED=true` and `AI_API_KEY` is configured, optionally enrich the explanation through the OpenAI provider using the structured AI context/orchestrator.
+- Bound AI requests with the configured request timeout; escape AI output before Telegram rendering and fall back to deterministic coaching on any AI error.
+- Keep the supplied trading decision authoritative; AI cannot override signals or execute trades.
 
 **P/L limitation:** realized movement is expressed in price units, not account-currency profit. The current journal does not store lot size/contract size or broker execution fills, so it must not present these values as cash P/L.
 
@@ -50,6 +53,7 @@ Optional macro integrations:
 
 Provider request timeout:
 - `PROVIDER_REQUEST_TIMEOUT_SECONDS` (default: `15`)
+- `AI_ENABLED` (default: `false`), `AI_API_KEY`, `AI_MODEL` (default: `gpt-4.1-mini`), and `AI_TEMPERATURE`
 
 These variables are documented in `.env.example`. Macro risk collection remains disabled when neither macro API key is configured.
 
