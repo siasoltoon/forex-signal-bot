@@ -226,3 +226,29 @@ def test_refresh_tracking_preserves_partial_target_state_without_repeating_event
     assert result.reached_targets == ["TP1"]
     assert len(notifications) == 1
     assert list_tracking(1) == [item]
+
+
+def test_refresh_tracking_retires_invalidated_setup_after_notification(monkeypatch) -> None:
+    item = track_report(1, "EURUSD", "M15", Report("BUY"))
+    notifications: list[str] = []
+
+    class FakeEngine:
+        def __init__(self, **kwargs) -> None:
+            self.market_data = kwargs["market_data"]
+
+        async def analyze(self, candles, *, symbol: str, timeframe: str):
+            return Report("WAIT", entry_price=None, stop_loss=None,
+                          take_profit_1=None, take_profit_2=None, take_profit_3=None)
+
+    monkeypatch.setattr(tracker_module, "MarketAwareAnalysisEngine", FakeEngine)
+    result = asyncio.run(
+        refresh_tracking(
+            item,
+            lambda message: collect_notification(notifications, message),
+            FakeMarketData([Candle(high=101.0, low=99.0, close=100.5)]),
+        )
+    )
+
+    assert result.status == "INVALIDATED"
+    assert notifications and "سیگنال فعلی" in notifications[0]
+    assert list_tracking(1) == []
