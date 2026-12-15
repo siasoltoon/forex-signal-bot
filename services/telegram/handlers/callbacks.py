@@ -259,7 +259,7 @@ async def menu_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         except (IndexError, ValueError):
             await query.edit_message_text("ℹ️ This entry is no longer open." if language == "en" else "ℹ️ این معامله قبلاً بسته شده یا دیگر وجود ندارد.")
             return
-        journal_text = format_journal(user.id) + _journal_summary(user.id, language)
+        journal_text = format_journal(user.id, language=language) + _journal_summary(user.id, language)
         await query.edit_message_text(journal_text, parse_mode="HTML", reply_markup=_journal_keyboard(user.id, language))
         return
     if data == "signal_track":
