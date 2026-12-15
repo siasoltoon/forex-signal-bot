@@ -29,7 +29,7 @@ This sprint is additive and is based on the current `main` branch. It does not m
 
 ### Trading journal and coach
 - Close journal entries using the same newest-first order shown in Telegram.
-- Provide TP, SL, and manual-close actions from the journal screen.
+- Provide TP1, TP2, TP3, SL, and manual-close actions from the journal screen.
 - Store exit price, close timestamp, and realized price movement when an exit price is known.
 - Report wins, losses, measured outcomes, win rate, and aggregate price movement.
 - Prevent duplicate insertion of the same active signal into a user's open journal.
