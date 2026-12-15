@@ -170,7 +170,7 @@ def _apply_report(item: TrackedSignal, report) -> tuple[str, str]:
         item.take_profit_1 = report.take_profit_1
         item.take_profit_2 = report.take_profit_2
         item.take_profit_3 = report.take_profit_3
-        item.status = "CHANGED" if new_signal != old_signal else "ACTIVE"
+        item.status = "CHANGED" if new_signal != old_signal else ("PARTIAL_TARGET" if item.reached_targets else "ACTIVE")
         if new_signal != old_signal:
             item.events.append({"type": "SIGNAL_CHANGED", "from": old_signal, "to": new_signal, "timestamp": item.updated_at})
     else:
