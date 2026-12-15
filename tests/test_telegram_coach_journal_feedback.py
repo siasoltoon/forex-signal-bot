@@ -20,6 +20,7 @@ def _report():
         risk_reward=2.0,
         market_regime="TRENDING",
         trend="bullish",
+        structure="BOS",
         market_condition="NORMAL",
         risk_level="normal",
         macro_risk_level="NORMAL",
