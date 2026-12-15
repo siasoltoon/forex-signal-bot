@@ -125,3 +125,25 @@ def test_deterministic_coach_escapes_dynamic_analysis_text():
     assert "&lt;b&gt;EURUSD&lt;/b&gt;" in rendered
     assert "<script>" not in rendered
     assert "&lt;script&gt;" in rendered
+
+
+def test_async_coach_falls_back_when_optional_ai_provider_fails():
+    import asyncio
+    from config.settings import Settings
+    from services.telegram.coach import explain_report_async
+
+    class BrokenOrchestrator:
+        def analyze(self, context):
+            raise TimeoutError("provider timeout")
+
+    rendered = asyncio.run(
+        explain_report_async(
+            _report(),
+            language="en",
+            settings=Settings(ai_enabled=True, ai_api_key="test-key", ai_model="test-model"),
+            orchestrator=BrokenOrchestrator(),
+        )
+    )
+
+    assert "AI coaching is unavailable" in rendered
+    assert "Wait" in rendered
