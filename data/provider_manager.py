@@ -191,14 +191,28 @@ class ProviderManager:
             self._cooldowns[provider_name] = time.monotonic() + self.cooldown_seconds
 
     def _record_success(self, provider_name: str) -> None:
-        health = self._health[provider_name]
+        health = self._health.setdefault(provider_name, {
+            "total_successes": 0,
+            "total_failures": 0,
+            "consecutive_failures": 0,
+            "last_success_at": None,
+            "last_failure_at": None,
+            "last_error_type": None,
+        })
         health["total_successes"] = int(health["total_successes"]) + 1
         health["consecutive_failures"] = 0
         health["last_success_at"] = time.time()
         health["last_error_type"] = None
 
     def _record_failure(self, provider_name: str, error: Exception) -> None:
-        health = self._health[provider_name]
+        health = self._health.setdefault(provider_name, {
+            "total_successes": 0,
+            "total_failures": 0,
+            "consecutive_failures": 0,
+            "last_success_at": None,
+            "last_failure_at": None,
+            "last_error_type": None,
+        })
         health["total_failures"] = int(health["total_failures"]) + 1
         health["consecutive_failures"] = int(health["consecutive_failures"]) + 1
         health["last_failure_at"] = time.time()
