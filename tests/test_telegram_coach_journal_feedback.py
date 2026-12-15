@@ -112,3 +112,16 @@ def test_async_coach_keeps_deterministic_fallback_when_ai_is_disabled():
 
     assert "مربی تحلیل" in rendered
     assert "AI interpretation" not in rendered
+
+
+def test_deterministic_coach_escapes_dynamic_analysis_text():
+    report = _report()
+    report.symbol = "<b>EURUSD</b>"
+    report.reasons = ["<script>unsafe</script>"]
+
+    rendered = explain_report(report)
+
+    assert "<b>EURUSD</b>" not in rendered
+    assert "&lt;b&gt;EURUSD&lt;/b&gt;" in rendered
+    assert "<script>" not in rendered
+    assert "&lt;script&gt;" in rendered
