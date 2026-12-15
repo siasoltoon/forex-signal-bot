@@ -416,3 +416,23 @@ def test_market_aware_engine_holds_entries_when_configured_macro_feed_fails(monk
     assert captured["macro_risk"]["risk_level"] == "ELEVATED"
     assert report.macro_risk_level == "ELEVATED"
     assert any("held at WAIT" in warning for warning in report.warnings)
+
+
+def test_macro_provider_failure_remains_fail_closed_when_cached():
+    from analysis.market_aware_engine import _collect_macro_risk
+
+    class CachedFailure:
+        def collect_and_assess(self, **kwargs):
+            return {
+                "risk_level": "NORMAL",
+                "events": [],
+                "provider_status": "CACHED",
+                "provider_diagnostics": [
+                    {"provider": "newsapi", "status": "EXTERNAL_DEPENDENCY"}
+                ],
+            }
+
+    context, warnings = _collect_macro_risk(CachedFailure())
+
+    assert context["risk_level"] == "ELEVATED"
+    assert warnings and "held at WAIT" in warnings[0]
