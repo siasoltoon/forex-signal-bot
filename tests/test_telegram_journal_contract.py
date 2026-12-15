@@ -239,19 +239,17 @@ def test_journal_tracks_and_closes_second_and_third_targets(tmp_path, monkeypatc
 def test_legacy_journal_records_default_missing_secondary_targets(tmp_path, monkeypatch):
     store = JournalStore(str(tmp_path / "journal.json"))
     monkeypatch.setattr(journal_module, "_STORE", store)
-    store.save_all({
-        "25": [{
-            "symbol": "EURUSD",
-            "side": "BUY",
-            "entry": 1.1,
-            "stop_loss": 1.09,
-            "take_profit": 1.12,
-            "notes": "",
-            "status": "OPEN",
-            "result": None,
-            "created_at": "",
-        }]
-    })
+    store.replace(25, [{
+        "symbol": "EURUSD",
+        "side": "BUY",
+        "entry": 1.1,
+        "stop_loss": 1.09,
+        "take_profit": 1.12,
+        "notes": "",
+        "status": "OPEN",
+        "result": None,
+        "created_at": "",
+    }])
 
     restored = journal_module.list_entries(25)[0]
     assert restored.take_profit_2 is None
