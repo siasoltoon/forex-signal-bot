@@ -4,7 +4,7 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
 from ..state import update_menu, get_user_state
 from ..scanner import scan_market, format_scan, get_scanner_provider_manager
-from ..journal import format_journal, add_entry, close_entry, list_entries, journal_stats, JournalEntry
+from ..journal import format_journal, add_entry, close_entry, list_entries, journal_stats, export_entries, JournalEntry
 from ..coach import explain_report
 from ..tracker import list_tracking, stop_tracking
 from ..i18n import t
@@ -212,14 +212,14 @@ async def menu_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         if not state: return
         await query.edit_message_text("⏳ Building AI coach explanation..." if language == "en" else "⏳ در حال ساخت توضیح مربی...")
         try:
-            report = await _run_signal_report(state, get_market_data_service(context.application)); await query.edit_message_text(explain_report(report), parse_mode="HTML", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(language, "retry"), callback_data="coach")], [InlineKeyboardButton(t(language, "back"), callback_data="home")]]))
+            report = await _run_signal_report(state, get_market_data_service(context.application)); await query.edit_message_text(explain_report(report, journal_entries=export_entries(user.id)), parse_mode="HTML", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(language, "retry"), callback_data="coach")], [InlineKeyboardButton(t(language, "back"), callback_data="home")]]))
         except Exception:
             await query.edit_message_text("❌ Analysis Coach could not obtain valid analysis." if language == "en" else "❌ مربی نتوانست تحلیل معتبر دریافت کند.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(t(language, "back"), callback_data="home")]]))
         return
     if data == "journal":
         if not user: return
         add_label = "➕ Add latest signal" if language == "en" else "➕ ثبت آخرین سیگنال معتبر"
-        journal_text = format_journal(user.id) + _journal_summary(user.id, language)
+        journal_text = format_journal(user.id, language=language) + _journal_summary(user.id, language)
         keyboard = _journal_keyboard(user.id, language)
         keyboard.inline_keyboard.insert(0, [InlineKeyboardButton(add_label, callback_data="journal_add")])
         await query.edit_message_text(journal_text, parse_mode="HTML", reply_markup=keyboard)
@@ -231,8 +231,19 @@ async def menu_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             text = "ℹ️ No valid active signal is available to add to the journal." if language == "en" else "ℹ️ هیچ سیگنال معتبر و فعالی برای ثبت در ژورنال وجود ندارد."
         else:
             item = max(active, key=lambda tracked: tracked.updated_at or "")
-            add_entry(user.id, JournalEntry(symbol=item.symbol, side=item.signal, entry=item.entry, stop_loss=item.stop_loss, take_profit=item.take_profit_1, notes="Added from active signal", status="OPEN"))
-            text = "✅ Latest active signal added to the journal." if language == "en" else "✅ آخرین سیگنال معتبر در ژورنال ثبت شد."
+            existing = list_entries(user.id, limit=1000)
+            duplicate = any(
+                entry.status.upper() == "OPEN"
+                and entry.symbol == item.symbol
+                and entry.side == item.signal
+                and entry.entry == item.entry
+                for entry in existing
+            )
+            if duplicate:
+                text = "ℹ️ This active signal is already in your journal." if language == "en" else "ℹ️ این سیگنال فعال قبلاً در ژورنال ثبت شده است."
+            else:
+                add_entry(user.id, JournalEntry(symbol=item.symbol, side=item.signal, entry=item.entry, stop_loss=item.stop_loss, take_profit=item.take_profit_1, notes="Added from active signal", status="OPEN"))
+                text = "✅ Latest active signal added to the journal." if language == "en" else "✅ آخرین سیگنال معتبر در ژورنال ثبت شد."
         journal_text = text + "\n\n" + format_journal(user.id) + _journal_summary(user.id, language)
         keyboard = _journal_keyboard(user.id, language)
         await query.edit_message_text(journal_text, parse_mode="HTML", reply_markup=keyboard)
