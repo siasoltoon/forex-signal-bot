@@ -37,8 +37,15 @@ def _configured_macro_risk_engine(news_api_key: str, fred_api_key: str) -> Macro
 def _collect_macro_risk(engine: MacroRiskEngine) -> tuple[dict[str, object], list[str]]:
     raw_series = os.getenv("FRED_SERIES_IDS", "CPIAUCSL,FEDFUNDS,UNRATE")
     series_ids = [item.strip().upper() for item in raw_series.split(",") if item.strip()]
-    with _MACRO_RISK_LOCK:
-        result = engine.collect_and_assess(series_ids=series_ids)
+    try:
+        with _MACRO_RISK_LOCK:
+            result = engine.collect_and_assess(series_ids=series_ids)
+    except Exception:
+        logger.exception("Macro risk collection failed; blocking new executable setups.")
+        return (
+            {"risk_level": "ELEVATED", "events": []},
+            ["Macro/news risk service failed; new entries are held at WAIT until it recovers."],
+        )
     provider_status = str(result.get("provider_status", "NO_DATA")).upper()
     diagnostics = result.get("provider_diagnostics", [])
     provider_degraded = provider_status == "EXTERNAL_DEPENDENCY" or any(
