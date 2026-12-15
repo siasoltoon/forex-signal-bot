@@ -361,7 +361,13 @@ def test_market_aware_engine_passes_configured_macro_risk_to_full_analysis(monke
 
     def analyze(candles, **kwargs):
         captured.update(kwargs)
-        return AnalysisReport(score=50.0, signal="NO_TRADE", confidence=0.5)
+        return AnalysisReport(
+            score=50.0,
+            signal="NO_TRADE",
+            confidence=0.5,
+            macro_risk_level=kwargs["macro_risk"]["risk_level"],
+            macro_events=kwargs["macro_risk"]["events"],
+        )
 
     monkeypatch.setattr(engine.analysis_engine, "analyze", analyze)
     report = __import__("asyncio").run(
@@ -369,7 +375,8 @@ def test_market_aware_engine_passes_configured_macro_risk_to_full_analysis(monke
     )
 
     assert captured["macro_risk"]["risk_level"] == "CRISIS"
-    assert report.macro_risk_level == "NORMAL"  # fake FullAnalysisEngine owns report construction
+    assert report.macro_risk_level == "CRISIS"
+    assert report.macro_events == [{"title": "central bank decision", "impact": "HIGH"}]
 
 
 def test_market_aware_engine_holds_entries_when_configured_macro_feed_fails(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -393,7 +400,13 @@ def test_market_aware_engine_holds_entries_when_configured_macro_feed_fails(monk
 
     def analyze(candles, **kwargs):
         captured.update(kwargs)
-        return AnalysisReport(score=50.0, signal="NO_TRADE", confidence=0.5)
+        return AnalysisReport(
+            score=50.0,
+            signal="NO_TRADE",
+            confidence=0.5,
+            macro_risk_level=kwargs["macro_risk"]["risk_level"],
+            macro_events=kwargs["macro_risk"]["events"],
+        )
 
     monkeypatch.setattr(engine.analysis_engine, "analyze", analyze)
     report = __import__("asyncio").run(
@@ -401,4 +414,5 @@ def test_market_aware_engine_holds_entries_when_configured_macro_feed_fails(monk
     )
 
     assert captured["macro_risk"]["risk_level"] == "ELEVATED"
+    assert report.macro_risk_level == "ELEVATED"
     assert any("held at WAIT" in warning for warning in report.warnings)
