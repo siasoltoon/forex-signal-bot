@@ -60,16 +60,16 @@ These variables are documented in `.env.example`. Macro risk collection remains 
 
 ## Verification status
 
-GitHub Actions are triggered for each branch update and include:
-- Full test suite
-- Production readiness
-- Production E2E contract
-- Activation validation
-- Activation gate
-- Dependency/security audit
-- Final integration gate, including Docker image build
+For the application-code head `185256824f3c0205a12f6db05febcdc2888676aa`, GitHub Actions completed successfully:
+- Full test suite: **998 passed**
+- Production readiness: passed
+- Production E2E contract: passed
+- Activation validation: passed
+- Activation gate: passed
+- Dependency/security audit: passed
+- Final integration gate: passed, including syntax/runtime checks and production Docker image build
 
-The final status must be read from the latest run for the current PR head; older green runs do not validate later commits.
+The engineering report is committed in the same PR. The live Railway smoke/restart gate remains outstanding because it requires the deployment URL secret and a controlled operation against the actual Railway service.
 
 ## Explicitly not claimed as complete
 
