@@ -47,3 +47,26 @@ def test_live_mode_can_be_ready_only_with_explicit_real_configuration() -> None:
     ).evaluate(live=True)
     assert result.ready
     assert result.blocking_reasons == ()
+
+
+def test_live_mode_accepts_twelve_data_as_a_real_provider() -> None:
+    result = ProductionReadiness(
+        {
+            "DEBUG": "false",
+            "TELEGRAM_BOT_TOKEN": "token",
+            "TWELVEDATA_API_KEY": "real-provider-key",
+            "LIVE_TRADING_ENABLED": "true",
+            "PAPER_TRADING": "false",
+        }
+    ).evaluate(live=True)
+    assert result.ready
+    assert result.blocking_reasons == ()
+
+
+def test_provider_timeout_configuration_is_documented():
+    from pathlib import Path
+
+    example = Path(".env.example").read_text(encoding="utf-8")
+    assert "PROVIDER_REQUEST_TIMEOUT_SECONDS=15" in example
+    assert "NEWSAPI_API_KEY=" in example
+    assert "FRED_API_KEY=" in example
