@@ -137,7 +137,7 @@ async def test_notification_retry_skips_already_delivered_recipient(monkeypatch)
             language="fa",
         ),
     )
-    monkeypatch.setattr(auto_scanner_module, "_format_signal", lambda *args: "signal")
+    monkeypatch.setattr(auto_scanner_module, "_format_signal", lambda *args, **kwargs: "signal")
 
     class FakeBot:
         def __init__(self):
