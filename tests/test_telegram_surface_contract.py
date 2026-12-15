@@ -181,7 +181,8 @@ def test_signal_formatter_localizes_english_report_and_escapes_market_symbol():
     rendered = _format_signal(report, "EURUSD<&", "M15", language="en")
 
     assert "New Signal" in rendered
-    assert "Higher-timeframe" not in rendered
     assert "Decision" in rendered
+    assert "Entry" in rendered
+    assert "Stop loss" in rendered
     assert "EURUSD<&" not in rendered
     assert "EURUSD&lt;&amp;" in rendered
