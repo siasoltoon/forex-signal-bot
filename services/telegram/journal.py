@@ -24,6 +24,9 @@ class JournalEntry:
     exit_price: float | None = None
     pnl: float | None = None
     closed_at: str = ""
+    # Appended to preserve the original positional constructor contract.
+    take_profit_2: float | None = None
+    take_profit_3: float | None = None
 
 
 _STORE = JournalStore()
