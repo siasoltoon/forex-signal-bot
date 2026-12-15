@@ -221,7 +221,7 @@ async def menu_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
         add_label = "➕ Add latest signal" if language == "en" else "➕ ثبت آخرین سیگنال معتبر"
         journal_text = format_journal(user.id, language=language) + _journal_summary(user.id, language)
         keyboard = _journal_keyboard(user.id, language)
-        keyboard.inline_keyboard.insert(0, [InlineKeyboardButton(add_label, callback_data="journal_add")])
+        keyboard = InlineKeyboardMarkup([[InlineKeyboardButton(add_label, callback_data="journal_add")], *keyboard.inline_keyboard])
         await query.edit_message_text(journal_text, parse_mode="HTML", reply_markup=keyboard)
         return
     if data == "journal_add":
@@ -244,7 +244,7 @@ async def menu_callback_handler(update: Update, context: ContextTypes.DEFAULT_TY
             else:
                 add_entry(user.id, JournalEntry(symbol=item.symbol, side=item.signal, entry=item.entry, stop_loss=item.stop_loss, take_profit=item.take_profit_1, notes="Added from active signal", status="OPEN"))
                 text = "✅ Latest active signal added to the journal." if language == "en" else "✅ آخرین سیگنال معتبر در ژورنال ثبت شد."
-        journal_text = text + "\n\n" + format_journal(user.id) + _journal_summary(user.id, language)
+        journal_text = text + "\n\n" + format_journal(user.id, language=language) + _journal_summary(user.id, language)
         keyboard = _journal_keyboard(user.id, language)
         await query.edit_message_text(journal_text, parse_mode="HTML", reply_markup=keyboard)
         return
