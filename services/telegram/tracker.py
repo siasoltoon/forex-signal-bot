@@ -26,6 +26,7 @@ class TrackedSignal:
     last_price: float | None = None
     updated_at: str = ""
     events: list[dict[str, str]] | None = None
+    reached_targets: list[str] | None = None
 
 
 _STORE = TrackerStore()
@@ -55,6 +56,7 @@ def _deserialize(data: dict) -> TrackedSignal:
         last_price=data.get("last_price"),
         updated_at=str(data.get("updated_at", "")),
         events=list(data.get("events") or []),
+        reached_targets=list(data.get("reached_targets") or []),
     )
 
 
@@ -82,6 +84,7 @@ def _persist_tracks() -> None:
 
 def track_report(user_id: int, symbol: str, timeframe: str, report) -> TrackedSignal:
     signal = str(report.signal).upper()
+    now = datetime.now(timezone.utc).isoformat()
     item = TrackedSignal(
         user_id,
         symbol,
@@ -93,8 +96,9 @@ def track_report(user_id: int, symbol: str, timeframe: str, report) -> TrackedSi
         report.take_profit_2,
         report.take_profit_3,
         last_signal=signal,
-        updated_at=datetime.now(timezone.utc).isoformat(),
-        events=[{"type": "CREATED", "signal": signal, "timestamp": datetime.now(timezone.utc).isoformat()}],
+        updated_at=now,
+        events=[{"type": "CREATED", "signal": signal, "timestamp": now}],
+        reached_targets=[],
     )
     ACTIVE_TRACKS[(user_id, symbol, timeframe)] = item
     _persist_tracks()
@@ -112,22 +116,40 @@ def list_tracking(user_id: int) -> list[TrackedSignal]:
     return [x for x in ACTIVE_TRACKS.values() if x.user_id == user_id]
 
 
-def _target_event(item: TrackedSignal, high: float, low: float) -> str | None:
+def _configured_targets(item: TrackedSignal) -> tuple[tuple[str, float], ...]:
+    targets = (
+        ("TP1", item.take_profit_1),
+        ("TP2", item.take_profit_2),
+        ("TP3", item.take_profit_3),
+    )
+    return tuple((label, float(value)) for label, value in targets if value is not None)
+
+
+def _target_events(item: TrackedSignal, high: float, low: float) -> list[str]:
+    """Return every newly reached target; stop loss has precedence in caller."""
     if item.signal in {"BUY", "STRONG_BUY"}:
-        if item.stop_loss is not None and low <= item.stop_loss:
-            return "🛑 حد ضرر لمس شد"
-        targets = (("TP1", item.take_profit_1), ("TP2", item.take_profit_2), ("TP3", item.take_profit_3))
-        for label, target in targets:
-            if target is not None and high >= target:
-                return f"🎯 {label} لمس شد"
+        reached = lambda target: high >= target
     elif item.signal in {"SELL", "STRONG_SELL"}:
-        if item.stop_loss is not None and high >= item.stop_loss:
-            return "🛑 حد ضرر لمس شد"
-        targets = (("TP1", item.take_profit_1), ("TP2", item.take_profit_2), ("TP3", item.take_profit_3))
-        for label, target in targets:
-            if target is not None and low <= target:
-                return f"🎯 {label} لمس شد"
-    return None
+        reached = lambda target: low <= target
+    else:
+        return []
+
+    if item.reached_targets is None:
+        item.reached_targets = []
+
+    new_targets = [
+        label
+        for label, target in _configured_targets(item)
+        if label not in item.reached_targets and reached(target)
+    ]
+    item.reached_targets.extend(new_targets)
+    return new_targets
+
+
+def _all_targets_reached(item: TrackedSignal) -> bool:
+    configured = {label for label, _ in _configured_targets(item)}
+    reached = set(item.reached_targets or [])
+    return bool(configured) and configured.issubset(reached)
 
 
 def _apply_report(item: TrackedSignal, report) -> tuple[str, str]:
@@ -140,6 +162,8 @@ def _apply_report(item: TrackedSignal, report) -> tuple[str, str]:
     item.updated_at = datetime.now(timezone.utc).isoformat()
 
     if new_signal in {"BUY", "SELL", "STRONG_BUY", "STRONG_SELL"}:
+        if new_signal != old_signal:
+            item.reached_targets = []
         item.signal = new_signal
         item.entry = report.entry_price
         item.stop_loss = report.stop_loss
@@ -156,6 +180,7 @@ def _apply_report(item: TrackedSignal, report) -> tuple[str, str]:
         item.take_profit_1 = None
         item.take_profit_2 = None
         item.take_profit_3 = None
+        item.reached_targets = []
         item.status = "INVALIDATED"
         item.events.append({"type": "INVALIDATED", "from": old_signal, "to": new_signal, "timestamp": item.updated_at})
 
@@ -175,28 +200,48 @@ async def refresh_tracking(
     high, low, close = float(latest.high), float(latest.low), float(latest.close)
     item.last_price = close
 
-    # Re-analyze before evaluating TP/SL. Otherwise a direction change in the
-    # newest analysis could still be incorrectly closed by the previous plan's
-    # levels on the same candle.
+    # Re-analyze before evaluating TP/SL so a changed direction cannot be
+    # closed by risk levels belonging to the previous analysis.
     report = await MarketAwareAnalysisEngine(market_data=market_data).analyze(
         candles, symbol=item.symbol, timeframe=item.timeframe
     )
     old_signal, new_signal = _apply_report(item, report)
 
     if new_signal in {"BUY", "SELL", "STRONG_BUY", "STRONG_SELL"} and new_signal == old_signal:
-        target_event = _target_event(item, high, low)
-        if target_event:
-            item.status = "TARGET_REACHED" if "TP" in target_event else "STOPPED"
-            if item.events is None:
-                item.events = []
-            item.events.append({"type": item.status, "detail": target_event, "timestamp": item.updated_at})
+        stop_hit = (
+            item.stop_loss is not None
+            and (
+                (new_signal in {"BUY", "STRONG_BUY"} and low <= item.stop_loss)
+                or (new_signal in {"SELL", "STRONG_SELL"} and high >= item.stop_loss)
+            )
+        )
+        if stop_hit:
+            item.status = "STOPPED"
+            item.events.append({"type": "STOPPED", "detail": "🛑 حد ضرر لمس شد", "timestamp": item.updated_at})
             await notify(
                 f"📢 <b>به‌روزرسانی {html.escape(item.symbol, quote=False)}</b>\n\n"
-                f"{target_event}\nقیمت فعلی: <b>{close}</b>"
+                f"🛑 حد ضرر لمس شد\nقیمت فعلی: <b>{close}</b>"
             )
             ACTIVE_TRACKS.pop((item.user_id, item.symbol, item.timeframe), None)
             _persist_tracks()
             return item
+
+        new_targets = _target_events(item, high, low)
+        if new_targets:
+            completed = _all_targets_reached(item)
+            item.status = "TARGET_REACHED" if completed else "PARTIAL_TARGET"
+            for label in new_targets:
+                item.events.append({"type": label, "detail": f"{label} reached", "timestamp": item.updated_at})
+            labels = "، ".join(new_targets)
+            await notify(
+                f"📢 <b>به‌روزرسانی {html.escape(item.symbol, quote=False)}</b>\n\n"
+                f"🎯 هدف(های) لمس‌شده: <b>{labels}</b>\n"
+                f"قیمت فعلی: <b>{close}</b>"
+            )
+            if completed:
+                ACTIVE_TRACKS.pop((item.user_id, item.symbol, item.timeframe), None)
+                _persist_tracks()
+                return item
 
     if new_signal != old_signal:
         await notify(
