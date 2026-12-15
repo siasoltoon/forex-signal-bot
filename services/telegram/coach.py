@@ -1,6 +1,17 @@
 from __future__ import annotations
 
+import asyncio
+import html
+import logging
+from typing import Any
+
+from ai.context import AIContextBuilder
+from ai.orchestrator import AIOrchestrator
+from ai.providers.openai_provider import OpenAIProvider
 from analysis.report import AnalysisReport
+from config.settings import Settings
+
+logger = logging.getLogger(__name__)
 
 
 _SIGNAL_ACTIONS = {
@@ -65,4 +76,77 @@ def explain_report(report: AnalysisReport, journal_entries: list[dict] | None = 
     return "\n".join(lines)
 
 
-__all__ = ["explain_report"]
+async def explain_report_async(
+    report: AnalysisReport,
+    journal_entries: list[dict] | None = None,
+    *,
+    language: str = "fa",
+    settings: Settings | None = None,
+    orchestrator: Any | None = None,
+) -> str:
+    """Use optional AI to enrich deterministic coaching without changing the signal."""
+    deterministic = explain_report(report, journal_entries=journal_entries)
+    active_settings = settings or Settings.load()
+    if not active_settings.ai_enabled or not active_settings.ai_api_key:
+        return deterministic
+
+    try:
+        context = AIContextBuilder().build(
+            symbol=report.symbol,
+            timeframe=report.timeframe,
+            market_regime=report.market_regime,
+            market_trend=report.trend,
+            volatility=report.market_condition or report.risk_level,
+            confluence_direction=report.signal,
+            confluence_confidence=float(report.confidence),
+            confluence_agreement=float(report.agreement),
+            bullish_score=float(report.bullish_votes),
+            bearish_score=float(report.bearish_votes),
+            neutral_score=float(report.neutral_votes),
+            risk_reward_ratio=float(report.risk_reward or 0.0),
+            analyses={
+                "decision": report.signal,
+                "reasons": list(report.reasons[:10]),
+                "warnings": list(report.warnings[:10]),
+                "macro_risk_level": report.macro_risk_level,
+                "macro_events": list(report.macro_events[:10]),
+                "journal_entries": list((journal_entries or [])[:20]),
+            },
+            metadata={
+                "response_language": "Persian" if language == "fa" else "English",
+                "journal_pnl_unit": "price_points_not_account_currency",
+                "execution_policy": "explain_only_never_execute_or_override_signal",
+            },
+        )
+        active_orchestrator = orchestrator or AIOrchestrator(
+            OpenAIProvider(
+                api_key=active_settings.ai_api_key,
+                model=active_settings.ai_model,
+                temperature=active_settings.ai_temperature,
+                timeout_seconds=float(active_settings.request_timeout),
+            )
+        )
+        response = await asyncio.to_thread(active_orchestrator.analyze, context)
+        summary = str(getattr(response, "summary", "") or "").strip()
+        if not summary:
+            raise RuntimeError("AI provider returned an empty coaching explanation.")
+        summary = summary[:1800]
+        title = "🤖 <b>توضیح هوشمند</b>" if language == "fa" else "🤖 <b>AI interpretation</b>"
+        result = deterministic + "\\n\\n" + title + "\\n" + html.escape(summary, quote=False)
+        warnings = getattr(response, "warnings", []) or []
+        if warnings:
+            warning_title = "هشدار AI" if language == "fa" else "AI warnings"
+            result += "\\n\\n⚠️ <b>" + warning_title + "</b>\\n"
+            result += "\\n".join("• " + html.escape(str(item), quote=False) for item in warnings[:3])
+        return result
+    except Exception:
+        logger.exception("Optional AI coaching failed; deterministic analysis coach will be used.")
+        fallback = (
+            "⚠️ سرویس توضیح هوشمند در دسترس نیست؛ توضیح قطعی تحلیل نمایش داده شده است."
+            if language == "fa"
+            else "⚠️ AI coaching is unavailable; deterministic analysis feedback is shown."
+        )
+        return deterministic + "\\n\\n" + fallback
+
+
+__all__ = ["explain_report", "explain_report_async"]
