@@ -13,6 +13,17 @@ def _report():
         trade_quality=72.0,
         reasons=["Higher timeframe is aligned."],
         warnings=["Wait for confirmation."],
+        agreement=0.7,
+        bullish_votes=4,
+        bearish_votes=2,
+        neutral_votes=1,
+        risk_reward=2.0,
+        market_regime="TRENDING",
+        trend="bullish",
+        market_condition="NORMAL",
+        risk_level="normal",
+        macro_risk_level="NORMAL",
+        macro_events=[],
     )
 
 
@@ -36,3 +47,68 @@ def test_coach_reports_insufficient_journal_history():
     text = explain_report(_report(), journal_entries=[{"status": "OPEN", "pnl": None}])
 
     assert "هنوز خروج‌های دارای قیمت کافی" in text
+
+
+def test_async_coach_uses_ai_only_when_explicitly_enabled_and_escapes_output():
+    import asyncio
+    from ai.provider import AIResponse
+    from config.settings import Settings
+    from services.telegram.coach import explain_report_async
+
+    class FakeOrchestrator:
+        def __init__(self):
+            self.context = None
+
+        def analyze(self, context):
+            self.context = context
+            return AIResponse(
+                provider="fake",
+                model="test",
+                summary="<script>alert(1)</script> AI explanation",
+                direction="SELL",
+                confidence=1.0,
+                reasoning=[],
+                warnings=[],
+                metadata={},
+            )
+
+    orchestrator = FakeOrchestrator()
+    settings = Settings(ai_enabled=True, ai_api_key="test-key", ai_model="test-model")
+
+    rendered = asyncio.run(
+        explain_report_async(
+            _report(),
+            journal_entries=[{"status": "CLOSED", "pnl": 0.01}],
+            language="en",
+            settings=settings,
+            orchestrator=orchestrator,
+        )
+    )
+
+    assert "AI interpretation" in rendered
+    assert "<script>" not in rendered
+    assert "&lt;script&gt;" in rendered
+    assert orchestrator.context.metadata["response_language"] == "English"
+    assert orchestrator.context.metadata["journal_pnl_unit"] == "price_points_not_account_currency"
+
+
+def test_async_coach_keeps_deterministic_fallback_when_ai_is_disabled():
+    import asyncio
+    from config.settings import Settings
+    from services.telegram.coach import explain_report_async
+
+    class MustNotRun:
+        def analyze(self, context):
+            raise AssertionError("AI must remain disabled")
+
+    rendered = asyncio.run(
+        explain_report_async(
+            _report(),
+            language="fa",
+            settings=Settings(ai_enabled=False),
+            orchestrator=MustNotRun(),
+        )
+    )
+
+    assert "مربی تحلیل" in rendered
+    assert "AI interpretation" not in rendered
