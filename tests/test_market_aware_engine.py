@@ -338,3 +338,67 @@ def test_market_aware_engine_rejects_future_input_before_analysis(
         )
 
     assert market_data.requests == []
+
+
+def test_market_aware_engine_passes_configured_macro_risk_to_full_analysis(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeMacroRiskEngine:
+        providers = [object()]
+
+        def collect_and_assess(self, **kwargs):
+            return {
+                "risk_level": "CRISIS",
+                "events": [{"title": "central bank decision", "impact": "HIGH"}],
+                "provider_status": "OK",
+                "provider_diagnostics": [],
+            }
+
+    engine = MarketAwareAnalysisEngine(
+        market_data=FakeMarketDataService("USDJPY", 150.0),
+        settings=Settings(account_currency=None),
+        macro_risk_engine=FakeMacroRiskEngine(),
+    )
+    captured = {}
+
+    def analyze(candles, **kwargs):
+        captured.update(kwargs)
+        return AnalysisReport(score=50.0, signal="NO_TRADE", confidence=0.5)
+
+    monkeypatch.setattr(engine.analysis_engine, "analyze", analyze)
+    report = __import__("asyncio").run(
+        engine.analyze(_price_candles("USDJPY"), symbol="USDJPY", timeframe="1h")
+    )
+
+    assert captured["macro_risk"]["risk_level"] == "CRISIS"
+    assert report.macro_risk_level == "NORMAL"  # fake FullAnalysisEngine owns report construction
+
+
+def test_market_aware_engine_holds_entries_when_configured_macro_feed_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    class BrokenMacroRiskEngine:
+        providers = [object()]
+
+        def collect_and_assess(self, **kwargs):
+            return {
+                "risk_level": "NORMAL",
+                "events": [],
+                "provider_status": "EXTERNAL_DEPENDENCY",
+                "provider_diagnostics": [{"provider": "newsapi", "status": "EXTERNAL_DEPENDENCY"}],
+            }
+
+    engine = MarketAwareAnalysisEngine(
+        market_data=FakeMarketDataService("USDJPY", 150.0),
+        settings=Settings(account_currency=None),
+        macro_risk_engine=BrokenMacroRiskEngine(),
+    )
+    captured = {}
+
+    def analyze(candles, **kwargs):
+        captured.update(kwargs)
+        return AnalysisReport(score=50.0, signal="NO_TRADE", confidence=0.5)
+
+    monkeypatch.setattr(engine.analysis_engine, "analyze", analyze)
+    report = __import__("asyncio").run(
+        engine.analyze(_price_candles("USDJPY"), symbol="USDJPY", timeframe="1h")
+    )
+
+    assert captured["macro_risk"]["risk_level"] == "ELEVATED"
+    assert any("held at WAIT" in warning for warning in report.warnings)
